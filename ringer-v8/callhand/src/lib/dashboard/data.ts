@@ -1,0 +1,301 @@
+import { redirect } from "next/navigation";
+import { startOfDay, addDays } from "date-fns";
+import { fromZonedTime, toZonedTime, formatInTimeZone } from "date-fns-tz";
+import { supabaseServer, requireCompany } from "@/lib/supabase/server";
+import { usageSummary } from "@/lib/usage";
+import { getPlan } from "@/lib/plans";
+import { PREVIEW_COMPANY, PREVIEW_WORKERS, previewData } from "./fixtures";
+import type { Call, Company, Ctx, CustomerSummary, CustomerText, Job, Thread, Usage, WorkerRef } from "./types";
+import { isAfterHours } from "@/lib/hours";
+
+/**
+ * Every dashboard page reads through this file.
+ *
+ * Demo mode: set DASHBOARD_PREVIEW=1 to show sample data with no login and no
+ * database. Use it ONLY on a separate demo deployment (e.g. demo.getringer.ca)
+ * for sales calls; it replaces the real dashboard for everyone on that deployment.
+ */
+export function isPreview(): boolean {
+  return process.env.DASHBOARD_PREVIEW === "1";
+}
+
+export async function getCtx(): Promise<Ctx> {
+  if (isPreview()) return { company: PREVIEW_COMPANY, preview: true };
+  const { company } = await requireCompany();
+  return { company: company as Company, preview: false };
+}
+
+const JOB_SELECT =
+  "id, status, urgency, job_type, summary, address, source, scheduled_start, scheduled_end, interim_advice_given, created_at, customer:customers(id, name, phone, email), worker:workers(id, name, phone, active)";
+
+/** Start and end of "today" in the shop's own timezone, as UTC instants. */
+export function todayRange(tz: string, now = new Date()): [Date, Date] {
+  const localStart = startOfDay(toZonedTime(now, tz));
+  const day = formatInTimeZone(fromZonedTime(localStart, tz), tz, "yyyy-MM-dd");
+  const start = fromZonedTime(`${day}T00:00:00`, tz);
+  return [start, addDays(start, 1)];
+}
+
+export type JobTab = "open" | "today" | "upcoming" | "done";
+
+function cleanQuery(q: string | undefined): string {
+  // Keep it safe for PostgREST's or() syntax: letters, digits, spaces, a few separators.
+  return (q ?? "").replace(/[^\p{L}\p{N}\s@.\-]/gu, "").trim().slice(0, 60);
+}
+
+function matches(job: Job, q: string): boolean {
+  const hay = [job.summary, job.address, job.customer?.name, job.customer?.phone].filter(Boolean).join(" ").toLowerCase();
+  return hay.includes(q.toLowerCase());
+}
+
+export async function listJobs(ctx: Ctx, tab: JobTab, q?: string): Promise<Job[]> {
+  const query = cleanQuery(q);
+  const [start, end] = todayRange(ctx.company.timezone);
+
+  if (ctx.preview) {
+    let jobs = previewData().jobs;
+    if (tab === "open") jobs = jobs.filter((j) => ["new", "scheduled", "dispatched"].includes(j.status));
+    if (tab === "done") jobs = jobs.filter((j) => ["done", "cancelled"].includes(j.status));
+    if (tab === "today") jobs = jobs.filter((j) => j.scheduled_start && new Date(j.scheduled_start) >= start && new Date(j.scheduled_start) < end);
+    if (tab === "upcoming") jobs = jobs.filter((j) => j.scheduled_start && new Date(j.scheduled_start) >= end && j.status !== "cancelled");
+    if (query) jobs = jobs.filter((j) => matches(j, query));
+    return sortJobs(jobs, tab);
+  }
+
+  const supabase = await supabaseServer();
+  let req = supabase.from("jobs").select(JOB_SELECT).limit(200);
+  if (tab === "open") req = req.in("status", ["new", "scheduled", "dispatched"]);
+  if (tab === "done") req = req.in("status", ["done", "cancelled"]);
+  if (tab === "today") req = req.gte("scheduled_start", start.toISOString()).lt("scheduled_start", end.toISOString());
+  if (tab === "upcoming") req = req.gte("scheduled_start", end.toISOString()).neq("status", "cancelled");
+  if (query) req = req.or(`summary.ilike.%${query}%,address.ilike.%${query}%`);
+  const { data } = await req.order("created_at", { ascending: false });
+  return sortJobs((data ?? []) as unknown as Job[], tab);
+}
+
+function sortJobs(jobs: Job[], tab: JobTab): Job[] {
+  if (tab === "done") return [...jobs].sort((a, b) => (b.scheduled_start ?? b.created_at).localeCompare(a.scheduled_start ?? a.created_at));
+  // Call-back-now jobs first, then by time.
+  return [...jobs].sort((a, b) => {
+    if (!a.scheduled_start && b.scheduled_start) return -1;
+    if (a.scheduled_start && !b.scheduled_start) return 1;
+    if (!a.scheduled_start && !b.scheduled_start) return b.created_at.localeCompare(a.created_at);
+    return a.scheduled_start!.localeCompare(b.scheduled_start!);
+  });
+}
+
+export async function getJob(ctx: Ctx, id: string): Promise<{ job: Job; calls: Call[]; threads: Thread[]; texts: CustomerText[] } | null> {
+  if (ctx.preview) {
+    const d = previewData();
+    const job = d.jobs.find((j) => j.id === id);
+    if (!job) return null;
+    return { job, calls: d.calls.filter((c) => c.job_id === id), threads: d.threads.filter((t) => t.job_id === id), texts: d.texts.filter((t) => t.job_id === id) };
+  }
+  const supabase = await supabaseServer();
+  const { data: job } = await supabase.from("jobs").select(JOB_SELECT).eq("id", id).maybeSingle();
+  if (!job) return null;
+  const [{ data: calls }, { data: threads }, { data: texts }] = await Promise.all([
+    supabase.from("calls").select("*").eq("job_id", id).order("created_at"),
+    supabase
+      .from("email_threads")
+      .select("id, subject, status, job_id, updated_at, customer:customers(id, name, phone, email), messages:email_messages(direction, from_email, body, created_at)")
+      .eq("job_id", id),
+    supabase.from("customer_texts").select("kind, body, created_at").eq("job_id", id).order("created_at"),
+  ]);
+  return {
+    job: job as unknown as Job,
+    calls: (calls ?? []) as Call[],
+    threads: ((threads ?? []) as unknown as Thread[]).map(sortMessages),
+    texts: (texts ?? []) as CustomerText[],
+  };
+}
+
+function sortMessages(t: Thread): Thread {
+  return { ...t, messages: [...(t.messages ?? [])].sort((a, b) => a.created_at.localeCompare(b.created_at)) };
+}
+
+export async function listCalls(ctx: Ctx, filter: "all" | "jobs" | "messages"): Promise<Call[]> {
+  let calls: Call[];
+  if (ctx.preview) {
+    calls = previewData().calls;
+  } else {
+    const supabase = await supabaseServer();
+    const { data } = await supabase.from("calls").select("*").order("created_at", { ascending: false }).limit(200);
+    calls = (data ?? []) as Call[];
+  }
+  if (filter === "jobs") return calls.filter((c) => c.job_id);
+  if (filter === "messages") return calls.filter((c) => !c.job_id);
+  return calls;
+}
+
+export async function listThreads(ctx: Ctx, filter: "attention" | "all"): Promise<Thread[]> {
+  let threads: Thread[];
+  if (ctx.preview) {
+    threads = previewData().threads;
+  } else {
+    const supabase = await supabaseServer();
+    const { data } = await supabase
+      .from("email_threads")
+      .select("id, subject, status, job_id, updated_at, customer:customers(id, name, phone, email), messages:email_messages(direction, from_email, body, created_at)")
+      .order("updated_at", { ascending: false })
+      .limit(200);
+    threads = ((data ?? []) as unknown as Thread[]).map(sortMessages);
+  }
+  threads = [...threads].sort((a, b) => b.updated_at.localeCompare(a.updated_at));
+  return filter === "attention" ? threads.filter((t) => t.status === "needs_human") : threads;
+}
+
+export async function getThread(ctx: Ctx, id: string): Promise<Thread | null> {
+  if (ctx.preview) return previewData().threads.find((t) => t.id === id) ?? null;
+  const supabase = await supabaseServer();
+  const { data } = await supabase
+    .from("email_threads")
+    .select("id, subject, status, job_id, updated_at, customer:customers(id, name, phone, email), messages:email_messages(direction, from_email, body, created_at)")
+    .eq("id", id)
+    .maybeSingle();
+  return data ? sortMessages(data as unknown as Thread) : null;
+}
+
+export async function listCustomers(ctx: Ctx, q?: string): Promise<CustomerSummary[]> {
+  const query = cleanQuery(q).toLowerCase();
+  let rows: CustomerSummary[];
+  if (ctx.preview) {
+    rows = previewData().customers;
+  } else {
+    const supabase = await supabaseServer();
+    let req = supabase.from("customers").select("id, name, phone, email, created_at, jobs(created_at)").limit(500);
+    if (query) req = req.or(`name.ilike.%${query}%,phone.ilike.%${query}%,email.ilike.%${query}%`);
+    const { data } = await req.order("created_at", { ascending: false });
+    rows = (data ?? []).map((c) => {
+      const jobs = ((c as { jobs?: { created_at: string }[] }).jobs ?? []).map((j) => j.created_at).sort();
+      return { id: c.id, name: c.name, phone: c.phone, email: c.email, created_at: c.created_at, job_count: jobs.length, last_job_at: jobs.pop() ?? null };
+    });
+  }
+  if (query && ctx.preview) {
+    rows = rows.filter((c) => [c.name, c.phone, c.email].filter(Boolean).join(" ").toLowerCase().includes(query));
+  }
+  return [...rows].sort((a, b) => (b.last_job_at ?? b.created_at).localeCompare(a.last_job_at ?? a.created_at));
+}
+
+export async function getCustomer(ctx: Ctx, id: string): Promise<{ customer: CustomerSummary; jobs: Job[]; calls: Call[]; threads: Thread[] } | null> {
+  if (ctx.preview) {
+    const d = previewData();
+    const customer = d.customers.find((c) => c.id === id);
+    if (!customer) return null;
+    const jobs = d.jobs.filter((j) => j.customer?.id === id);
+    return {
+      customer,
+      jobs,
+      calls: d.calls.filter((c) => c.from_number === customer.phone),
+      threads: d.threads.filter((t) => t.customer?.id === id),
+    };
+  }
+  const supabase = await supabaseServer();
+  const { data: c } = await supabase.from("customers").select("id, name, phone, email, created_at").eq("id", id).maybeSingle();
+  if (!c) return null;
+  const [{ data: jobs }, { data: threads }, { data: calls }] = await Promise.all([
+    supabase.from("jobs").select(JOB_SELECT).eq("customer_id", id).order("created_at", { ascending: false }),
+    supabase
+      .from("email_threads")
+      .select("id, subject, status, job_id, updated_at, customer:customers(id, name, phone, email), messages:email_messages(direction, from_email, body, created_at)")
+      .eq("customer_id", id),
+    c.phone
+      ? supabase.from("calls").select("*").eq("from_number", c.phone).order("created_at", { ascending: false })
+      : Promise.resolve({ data: [] as Call[] }),
+  ]);
+  const jobList = (jobs ?? []) as unknown as Job[];
+  return {
+    customer: { ...c, job_count: jobList.length, last_job_at: jobList[0]?.created_at ?? null },
+    jobs: jobList,
+    calls: (calls ?? []) as Call[],
+    threads: ((threads ?? []) as unknown as Thread[]).map(sortMessages),
+  };
+}
+
+export async function listWorkers(ctx: Ctx, includeInactive = true): Promise<WorkerRef[]> {
+  if (ctx.preview) return PREVIEW_WORKERS;
+  const supabase = await supabaseServer();
+  let req = supabase.from("workers").select("id, name, phone, active").order("created_at");
+  if (!includeInactive) req = req.eq("active", true);
+  const { data } = await req;
+  return (data ?? []) as WorkerRef[];
+}
+
+export async function getUsage(ctx: Ctx): Promise<Usage> {
+  if (ctx.preview) {
+    const plan = getPlan(ctx.company.plan);
+    const periodStart = new Date(ctx.company.current_period_start);
+    const used = 312;
+    return {
+      periodStart,
+      periodEnd: addDays(periodStart, 30),
+      used,
+      included: plan.includedMinutes,
+      percent: Math.round((used / plan.includedMinutes) * 100),
+      overage: Math.max(0, used - plan.includedMinutes),
+    };
+  }
+  return usageSummary(ctx.company);
+}
+
+export interface Overview {
+  callsToday: number;
+  jobsBookedToday: number;
+  openEmergencies: number;
+  needsCallback: Job[];
+  emailsNeedingReply: Thread[];
+  todaysJobs: Job[];
+  usage: Usage;
+  setup: { label: string; done: boolean; href: string }[];
+  week: { calls: number; afterHours: number; booked: number; emergencies: number };
+}
+
+export async function getOverview(ctx: Ctx): Promise<Overview> {
+  const [start, end] = todayRange(ctx.company.timezone);
+  const inToday = (iso: string | null) => !!iso && new Date(iso) >= start && new Date(iso) < end;
+
+  const [openJobs, todaysJobs, calls, threads, workers, usage] = await Promise.all([
+    listJobs(ctx, "open"),
+    listJobs(ctx, "today"),
+    listCalls(ctx, "all"),
+    listThreads(ctx, "attention"),
+    listWorkers(ctx, false),
+    getUsage(ctx),
+  ]);
+
+  const c = ctx.company;
+  const hasHours = Object.values(c.business_hours ?? {}).some(Boolean);
+  const weekAgo = Date.now() - 7 * 24 * 3600_000;
+  const weekCalls = calls.filter((k) => new Date(k.created_at).getTime() >= weekAgo);
+  const allJobs = ctx.preview ? previewData().jobs : [...openJobs, ...(await listJobs(ctx, "done"))];
+  const weekJobs = allJobs.filter((j) => new Date(j.created_at).getTime() >= weekAgo);
+
+  return {
+    week: {
+      calls: weekCalls.length,
+      afterHours: weekCalls.filter((k) => isAfterHours(k.created_at, c.timezone, c.business_hours)).length,
+      booked: weekJobs.filter((j) => j.scheduled_start).length,
+      emergencies: weekJobs.filter((j) => j.urgency === "emergency").length,
+    },
+    callsToday: calls.filter((k) => inToday(k.created_at)).length,
+    jobsBookedToday: openJobs.filter((j) => inToday(j.created_at)).length,
+    openEmergencies: openJobs.filter((j) => j.urgency === "emergency").length,
+    needsCallback: openJobs.filter((j) => !j.scheduled_start && j.status === "new"),
+    emailsNeedingReply: threads,
+    todaysJobs: todaysJobs.filter((j) => j.status !== "cancelled"),
+    usage,
+    setup: [
+      { label: "Add your business hours", done: hasHours, href: "/dashboard/settings#hours" },
+      { label: "Fill in your shop profile", done: !!(c.services_offered || c.pricing_policy), href: "/dashboard/profile" },
+      { label: "Add your crew", done: workers.length > 0, href: "/dashboard/crew" },
+      { label: "Get your Ringer number", done: !!c.ai_phone_number, href: "/dashboard/settings#phone" },
+      { label: "Turn on call forwarding", done: calls.length > 0, href: "/dashboard/settings#phone" },
+      { label: "Forward your business email", done: threads.length > 0 || ctx.preview, href: "/dashboard/settings#email" },
+    ],
+  };
+}
+
+/** Server actions call this first: demo mode never writes anything. */
+export function blockInPreview(ctx: Ctx, back: string): void {
+  if (ctx.preview) redirect(`${back}${back.includes("?") ? "&" : "?"}demo=1`);
+}

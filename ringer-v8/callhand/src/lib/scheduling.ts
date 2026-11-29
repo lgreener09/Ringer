@@ -1,0 +1,92 @@
+import { addDays, addMinutes, format } from "date-fns";
+import { fromZonedTime, toZonedTime, formatInTimeZone } from "date-fns-tz";
+import { supabaseAdmin } from "@/lib/supabase/admin";
+
+export interface Slot {
+  start: string; // ISO UTC
+  end: string; // ISO UTC
+  label: string; // human label in the company's timezone, e.g. "Tue Nov 24, 10:00 AM"
+}
+
+interface CompanyHours {
+  id: string;
+  timezone: string;
+  business_hours: Record<string, [string, string] | null>;
+}
+
+const DAY_KEYS = ["sun", "mon", "tue", "wed", "thu", "fri", "sat"] as const;
+
+/**
+ * Find open slots inside business hours over the next `days` days, skipping
+ * anything that overlaps an existing scheduled job. V1 treats the shop as one
+ * crew; per-worker calendars and Google/Outlook calendar sync come later.
+ */
+export async function findOpenSlots(
+  company: CompanyHours,
+  durationMinutes: number,
+  opts: { days?: number; max?: number; stepMinutes?: number; now?: Date } = {},
+): Promise<Slot[]> {
+  const days = opts.days ?? 5;
+  const max = opts.max ?? 3;
+  const step = opts.stepMinutes ?? 60;
+  const now = opts.now ?? new Date();
+  const tz = company.timezone;
+
+  const horizon = addDays(now, days + 1);
+  const { data: jobs } = await supabaseAdmin()
+    .from("jobs")
+    .select("scheduled_start, scheduled_end")
+    .eq("company_id", company.id)
+    .in("status", ["scheduled", "dispatched"])
+    .gte("scheduled_end", now.toISOString())
+    .lte("scheduled_start", horizon.toISOString());
+
+  const busy = (jobs ?? [])
+    .filter((j) => j.scheduled_start && j.scheduled_end)
+    .map((j) => [new Date(j.scheduled_start as string), new Date(j.scheduled_end as string)] as const);
+
+  const slots: Slot[] = [];
+  const earliest = addMinutes(now, 60); // at least an hour's notice
+
+  for (let d = 0; d <= days && slots.length < max; d++) {
+    const localDay = toZonedTime(addDays(now, d), tz);
+    const hours = company.business_hours[DAY_KEYS[localDay.getDay()]];
+    if (!hours) continue;
+
+    const dateStr = format(localDay, "yyyy-MM-dd");
+    const open = fromZonedTime(`${dateStr}T${hours[0]}:00`, tz);
+    const close = fromZonedTime(`${dateStr}T${hours[1]}:00`, tz);
+
+    for (let start = open; addMinutes(start, durationMinutes) <= close && slots.length < max; start = addMinutes(start, step)) {
+      const end = addMinutes(start, durationMinutes);
+      if (start < earliest) continue;
+      if (busy.some(([bs, be]) => start < be && end > bs)) continue;
+      slots.push({
+        start: start.toISOString(),
+        end: end.toISOString(),
+        label: formatInTimeZone(start, tz, "EEE MMM d, h:mm a"),
+      });
+      // Spread offers out: at most one slot per day keeps the choice simple for customers.
+      break;
+    }
+  }
+  return slots;
+}
+
+/** True if no scheduled/dispatched job overlaps [start, start + duration). */
+export async function isSlotFree(companyId: string, startIso: string, durationMinutes: number): Promise<boolean> {
+  const start = new Date(startIso);
+  const end = addMinutes(start, durationMinutes);
+  const { count } = await supabaseAdmin()
+    .from("jobs")
+    .select("id", { count: "exact", head: true })
+    .eq("company_id", companyId)
+    .in("status", ["scheduled", "dispatched"])
+    .lt("scheduled_start", end.toISOString())
+    .gt("scheduled_end", start.toISOString());
+  return (count ?? 0) === 0 && start > new Date();
+}
+
+export function formatLocal(iso: string, tz: string): string {
+  return formatInTimeZone(new Date(iso), tz, "EEE MMM d, h:mm a");
+}

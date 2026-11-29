@@ -1,0 +1,347 @@
+"use server";
+
+import { revalidatePath } from "next/cache";
+import { redirect } from "next/navigation";
+import { fromZonedTime } from "date-fns-tz";
+import { getCtx, blockInPreview } from "@/lib/dashboard/data";
+import { supabaseServer } from "@/lib/supabase/server";
+import { supabaseAdmin } from "@/lib/supabase/admin";
+import { createJobFromIntake, type CompanyRow } from "@/lib/jobs";
+import { getTradePack, getJobType, type Urgency } from "@/lib/trade-packs";
+import { sendEmail, inboundAddress } from "@/lib/email";
+import { getPlan } from "@/lib/plans";
+import { sendJobCard } from "@/lib/notify";
+import { sendCustomerText, isSafeUrl } from "@/lib/customer-texts";
+
+const STATUSES = ["new", "scheduled", "dispatched", "done", "cancelled"] as const;
+const URGENCIES = ["emergency", "urgent", "routine"] as const;
+const DAYS = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"] as const;
+
+function str(fd: FormData, k: string): string {
+  return String(fd.get(k) ?? "").trim();
+}
+
+// ---------- Jobs ----------
+
+export async function setJobStatus(fd: FormData) {
+  const ctx = await getCtx();
+  const id = str(fd, "id");
+  const back = `/dashboard/jobs/${id}`;
+  blockInPreview(ctx, back);
+  const status = str(fd, "status");
+  if (!(STATUSES as readonly string[]).includes(status)) return;
+  const supabase = await supabaseServer();
+  await supabase.from("jobs").update({ status }).eq("id", id); // RLS limits to the user's company
+  if (status === "dispatched" || status === "done") {
+    const j = await jobForText(id);
+    if (j) await sendCustomerText(ctx.company, status === "dispatched" ? "on_the_way" : "review_request", j);
+  }
+  revalidatePath("/dashboard", "layout");
+  redirect(`${back}?saved=1`);
+}
+
+/** Job details needed for a customer text, read through RLS. */
+async function jobForText(id: string) {
+  const supabase = await supabaseServer();
+  const { data } = await supabase
+    .from("jobs")
+    .select("id, scheduled_start, address, customer:customers(name, phone), worker:workers(name)")
+    .eq("id", id)
+    .maybeSingle();
+  if (!data) return null;
+  const j = data as unknown as {
+    id: string; scheduled_start: string | null; address: string | null;
+    customer: { name: string | null; phone: string | null } | null; worker: { name: string } | null;
+  };
+  return {
+    id: j.id,
+    scheduled_start: j.scheduled_start,
+    address: j.address,
+    customerName: j.customer?.name ?? null,
+    customerPhone: j.customer?.phone ?? null,
+    workerName: j.worker?.name?.split(" ")[0] ?? null,
+  };
+}
+
+export async function assignWorker(fd: FormData) {
+  const ctx = await getCtx();
+  const id = str(fd, "id");
+  const back = `/dashboard/jobs/${id}`;
+  blockInPreview(ctx, back);
+  const workerId = str(fd, "worker_id") || null;
+  const supabase = await supabaseServer();
+  await supabase.from("jobs").update({ worker_id: workerId }).eq("id", id);
+
+  // Text the newly assigned worker the job card.
+  if (workerId && fd.get("notify")) {
+    const { data: job } = await supabase
+      .from("jobs")
+      .select("id, urgency, job_type, summary, address, source, scheduled_start, customer:customers(name, phone), worker:workers(phone)")
+      .eq("id", id)
+      .maybeSingle();
+    if (job) {
+      const j = job as unknown as {
+        id: string; urgency: Urgency; job_type: string | null; summary: string; address: string | null;
+        source: "call" | "email" | "manual"; scheduled_start: string | null;
+        customer: { name: string | null; phone: string | null } | null; worker: { phone: string } | null;
+      };
+      await sendJobCard(j.worker?.phone, {
+        id: j.id,
+        urgency: j.urgency,
+        jobTypeLabel: getJobType(getTradePack(ctx.company.trade_pack), j.job_type).label,
+        summary: j.summary,
+        customerName: j.customer?.name ?? null,
+        customerPhone: j.customer?.phone ?? null,
+        address: j.address,
+        scheduledStart: j.scheduled_start,
+        timezone: ctx.company.timezone,
+        source: j.source,
+      });
+    }
+  }
+  revalidatePath("/dashboard", "layout");
+  redirect(`${back}?saved=1`);
+}
+
+export async function rescheduleJob(fd: FormData) {
+  const ctx = await getCtx();
+  const id = str(fd, "id");
+  const back = `/dashboard/jobs/${id}`;
+  blockInPreview(ctx, back);
+  const date = str(fd, "date");
+  const time = str(fd, "time");
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || !/^\d{2}:\d{2}$/.test(time)) redirect(`${back}?error=Pick a date and time`);
+
+  const supabase = await supabaseServer();
+  const { data: job } = await supabase.from("jobs").select("job_type, status").eq("id", id).maybeSingle();
+  if (!job) redirect("/dashboard/jobs");
+  const duration = getJobType(getTradePack(ctx.company.trade_pack), job.job_type).duration_minutes;
+  const start = fromZonedTime(`${date}T${time}:00`, ctx.company.timezone);
+  if (start <= new Date()) redirect(`${back}?error=That time is in the past`);
+  // Overlap check that ignores this job itself (it may already sit near that slot).
+  const { count } = await supabaseAdmin()
+    .from("jobs")
+    .select("id", { count: "exact", head: true })
+    .eq("company_id", ctx.company.id)
+    .neq("id", id)
+    .in("status", ["scheduled", "dispatched"])
+    .lt("scheduled_start", new Date(start.getTime() + duration * 60_000).toISOString())
+    .gt("scheduled_end", start.toISOString());
+  if ((count ?? 0) > 0) redirect(`${back}?error=That time overlaps another job`);
+  await supabase
+    .from("jobs")
+    .update({
+      scheduled_start: start.toISOString(),
+      scheduled_end: new Date(start.getTime() + duration * 60_000).toISOString(),
+      status: job.status === "new" ? "scheduled" : job.status,
+    })
+    .eq("id", id);
+  const j = await jobForText(id);
+  if (j) await sendCustomerText(ctx.company, "confirmation", j);
+  revalidatePath("/dashboard", "layout");
+  redirect(`${back}?saved=1`);
+}
+
+export async function createManualJob(fd: FormData) {
+  const ctx = await getCtx();
+  blockInPreview(ctx, "/dashboard/jobs/new");
+  const urgency = str(fd, "urgency") as Urgency;
+  const summary = str(fd, "summary");
+  const name = str(fd, "customer_name");
+  const phone = str(fd, "customer_phone");
+  if (!summary || !(phone || str(fd, "customer_email")) || !(URGENCIES as readonly string[]).includes(urgency)) {
+    redirect("/dashboard/jobs/new?error=Add a description, a phone or email, and an urgency");
+  }
+  const date = str(fd, "date");
+  const time = str(fd, "time");
+  const slot = date && time ? fromZonedTime(`${date}T${time}:00`, ctx.company.timezone).toISOString() : null;
+
+  const { jobId } = await createJobFromIntake(ctx.company as unknown as CompanyRow, {
+    source: "manual",
+    customerName: name || null,
+    customerPhone: phone || null,
+    customerEmail: str(fd, "customer_email") || null,
+    address: str(fd, "address") || null,
+    jobTypeId: str(fd, "job_type"),
+    urgency,
+    summary,
+    slotStart: slot,
+    workerId: str(fd, "worker_id") || null,
+  });
+  revalidatePath("/dashboard", "layout");
+  redirect(`/dashboard/jobs/${jobId}?saved=1`);
+}
+
+// ---------- Inbox ----------
+
+export async function replyToThread(fd: FormData) {
+  const ctx = await getCtx();
+  const id = str(fd, "id");
+  const back = `/dashboard/inbox/${id}`;
+  blockInPreview(ctx, back);
+  const body = str(fd, "body");
+  if (!body) redirect(`${back}?error=Write a reply first`);
+
+  const supabase = await supabaseServer();
+  // Read through RLS first so a user can only reply to their own company's threads.
+  const { data: thread } = await supabase
+    .from("email_threads")
+    .select("id, subject, customer:customers(email)")
+    .eq("id", id)
+    .maybeSingle();
+  const to = (thread as unknown as { customer: { email: string | null } | null } | null)?.customer?.email;
+  if (!thread || !to) redirect(`${back}?error=This customer has no email address`);
+
+  const c = ctx.company;
+  const messageId = await sendEmail({
+    fromName: c.reply_from_name ?? c.name,
+    fromLocal: c.slug,
+    to,
+    replyTo: inboundAddress(c.slug),
+    subject: thread.subject?.toLowerCase().startsWith("re:") ? thread.subject : `Re: ${thread.subject ?? "Your service request"}`,
+    body,
+  });
+  if (!messageId) redirect(`${back}?error=The email didn't send. Try again in a minute.`);
+
+  await supabaseAdmin().from("email_messages").insert({
+    thread_id: id,
+    company_id: c.id,
+    direction: "outbound",
+    from_email: `${c.slug}@${process.env.EMAIL_FROM_DOMAIN}`,
+    to_email: to,
+    subject: thread.subject,
+    body,
+    provider_message_id: messageId,
+  });
+  await supabase.from("email_threads").update({ status: "closed", updated_at: new Date().toISOString() }).eq("id", id);
+  revalidatePath("/dashboard", "layout");
+  redirect(`${back}?saved=1`);
+}
+
+export async function setThreadStatus(fd: FormData) {
+  const ctx = await getCtx();
+  const id = str(fd, "id");
+  const back = `/dashboard/inbox/${id}`;
+  blockInPreview(ctx, back);
+  const status = str(fd, "status");
+  if (!["open", "closed", "needs_human"].includes(status)) return;
+  const supabase = await supabaseServer();
+  await supabase.from("email_threads").update({ status, updated_at: new Date().toISOString() }).eq("id", id);
+  revalidatePath("/dashboard", "layout");
+  redirect(`${back}?saved=1`);
+}
+
+// ---------- Crew ----------
+
+export async function addWorker(fd: FormData) {
+  const ctx = await getCtx();
+  blockInPreview(ctx, "/dashboard/crew");
+  const name = str(fd, "name");
+  const phone = str(fd, "phone");
+  if (!name || !/^[+()\d\s.-]{10,20}$/.test(phone)) redirect("/dashboard/crew?error=Add a name and a valid mobile number");
+
+  const supabase = await supabaseServer();
+  const max = getPlan(ctx.company.plan).maxWorkers;
+  const { count } = await supabase.from("workers").select("id", { count: "exact", head: true }).eq("active", true);
+  if (max !== null && (count ?? 0) >= max) redirect(`/dashboard/crew?limit=${max}`);
+  await supabase.from("workers").insert({ company_id: ctx.company.id, name, phone });
+  revalidatePath("/dashboard", "layout");
+  redirect("/dashboard/crew?saved=1");
+}
+
+export async function setWorkerActive(fd: FormData) {
+  const ctx = await getCtx();
+  blockInPreview(ctx, "/dashboard/crew");
+  const id = str(fd, "id");
+  const active = str(fd, "active") === "true";
+  const supabase = await supabaseServer();
+  if (active) {
+    const max = getPlan(ctx.company.plan).maxWorkers;
+    const { count } = await supabase.from("workers").select("id", { count: "exact", head: true }).eq("active", true);
+    if (max !== null && (count ?? 0) >= max) redirect(`/dashboard/crew?limit=${max}`);
+  }
+  await supabase.from("workers").update({ active }).eq("id", id);
+  revalidatePath("/dashboard", "layout");
+  redirect("/dashboard/crew?saved=1");
+}
+
+// ---------- Settings ----------
+
+export async function saveSettings(fd: FormData) {
+  const ctx = await getCtx();
+  blockInPreview(ctx, "/dashboard/settings");
+  const hours: Record<string, [string, string] | null> = {};
+  for (const key of DAYS) {
+    const open = str(fd, `${key}_open`);
+    const close = str(fd, `${key}_close`);
+    hours[key] = fd.get(`${key}_on`) && open && close && open < close ? [open, close] : null;
+  }
+  const supabase = await supabaseServer();
+  await supabase
+    .from("companies")
+    .update({
+      name: str(fd, "name") || ctx.company.name,
+      service_area: str(fd, "service_area") || null,
+      owner_phone: str(fd, "owner_phone") || null,
+      oncall_phone: str(fd, "oncall_phone") || null,
+      reply_from_name: str(fd, "reply_from_name") || null,
+      business_hours: hours,
+      google_review_url: isSafeUrl(str(fd, "google_review_url")) ? str(fd, "google_review_url").slice(0, 300) : null,
+      missed_call_textback: fd.get("missed_call_textback") === "on",
+      weekly_report: fd.get("weekly_report") === "on",
+      // Pro-only toggles are greyed out on lower plans; leave their saved values alone there.
+      ...(getPlan(ctx.company.plan).features.customerTexts
+        ? {
+            text_confirmations: fd.get("text_confirmations") === "on",
+            text_reminders: fd.get("text_reminders") === "on",
+            text_on_the_way: fd.get("text_on_the_way") === "on",
+            text_review_requests: fd.get("text_review_requests") === "on" && isSafeUrl(str(fd, "google_review_url")),
+          }
+        : {}),
+    })
+    .eq("id", ctx.company.id);
+  revalidatePath("/dashboard", "layout");
+  redirect("/dashboard/settings?saved=1");
+}
+
+// ---------- Shop profile ----------
+
+export async function saveProfile(fd: FormData) {
+  const ctx = await getCtx();
+  blockInPreview(ctx, "/dashboard/profile");
+  const { PROFILE_LIMITS: L } = await import("@/lib/profile");
+  const t = (k: string) => str(fd, k).slice(0, L.text) || null;
+  const faq: { q: string; a: string }[] = [];
+  for (let i = 0; i < L.faqItems; i++) {
+    const q = str(fd, `faq_q_${i}`).slice(0, L.faqQ);
+    const a = str(fd, `faq_a_${i}`).slice(0, L.faqA);
+    if (q && a) faq.push({ q, a });
+  }
+  const supabase = await supabaseServer();
+  await supabase
+    .from("companies")
+    .update({
+      services_offered: t("services_offered"),
+      services_not_offered: t("services_not_offered"),
+      pricing_policy: t("pricing_policy"),
+      payment_methods: t("payment_methods"),
+      warranty: t("warranty"),
+      emergency_notes: t("emergency_notes"),
+      faq,
+    })
+    .eq("id", ctx.company.id);
+  revalidatePath("/dashboard", "layout");
+  redirect("/dashboard/profile?saved=1");
+}
+
+// ---------- Terms ----------
+
+export async function acceptTerms() {
+  const ctx = await getCtx();
+  blockInPreview(ctx, "/dashboard");
+  const { TERMS_VERSION } = await import("@/lib/terms");
+  const supabase = await supabaseServer();
+  await supabase.rpc("accept_terms", { p_company: ctx.company.id, p_terms_version: TERMS_VERSION });
+  revalidatePath("/dashboard", "layout");
+  redirect("/dashboard?saved=1");
+}

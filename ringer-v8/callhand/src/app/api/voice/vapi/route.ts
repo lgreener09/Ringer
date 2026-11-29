@@ -1,0 +1,179 @@
+import { NextResponse } from "next/server";
+import { supabaseAdmin } from "@/lib/supabase/admin";
+import { buildAssistant } from "@/lib/voice/assistant";
+import { createJobFromIntake, type CompanyRow } from "@/lib/jobs";
+import { findOpenSlots, isSlotFree } from "@/lib/scheduling";
+import { getTradePack, getJobType, type Urgency } from "@/lib/trade-packs";
+import { sendOwnerSummary } from "@/lib/notify";
+import { getPlan, isServiceActive } from "@/lib/plans";
+import { shouldThrottle, afterCallUsage } from "@/lib/usage";
+import { sendCustomerText } from "@/lib/customer-texts";
+
+/**
+ * Vapi server webhook. Set this as the Server URL on each Vapi phone number,
+ * with the same secret as VAPI_SERVER_SECRET.
+ *
+ * Handles:
+ *  - assistant-request  → returns the assistant for whichever company owns the called number
+ *  - tool-calls         → check_availability / book_job
+ *  - end-of-call-report → stores transcript, summary, recording
+ */
+
+type VapiMessage = {
+  type: string;
+  call?: { id?: string; customer?: { number?: string }; phoneNumber?: { number?: string } };
+  phoneNumber?: { number?: string };
+  customer?: { number?: string };
+  toolCallList?: { id: string; function: { name: string; arguments: unknown } }[];
+  analysis?: { summary?: string };
+  artifact?: { transcript?: string; recordingUrl?: string };
+  transcript?: string;
+  recordingUrl?: string;
+  summary?: string;
+  endedReason?: string;
+  durationSeconds?: number;
+};
+
+async function companyForCall(msg: VapiMessage): Promise<CompanyRow | null> {
+  const number = msg.phoneNumber?.number ?? msg.call?.phoneNumber?.number;
+  if (!number) return null;
+  const { data } = await supabaseAdmin().from("companies").select("*").eq("ai_phone_number", number).maybeSingle();
+  return (data as CompanyRow) ?? null;
+}
+
+function parseArgs(a: unknown): Record<string, string> {
+  if (typeof a === "string") {
+    try {
+      return JSON.parse(a);
+    } catch {
+      return {};
+    }
+  }
+  return (a ?? {}) as Record<string, string>;
+}
+
+export async function POST(req: Request) {
+  const secret = process.env.VAPI_SERVER_SECRET;
+  if (!secret || req.headers.get("x-vapi-secret") !== secret) {
+    return NextResponse.json({ error: "unauthorized" }, { status: 401 });
+  }
+
+  const { message: msg } = (await req.json()) as { message: VapiMessage };
+  const company = await companyForCall(msg);
+  if (!company) {
+    console.error("No company for called number", msg.phoneNumber?.number ?? msg.call?.phoneNumber?.number);
+    return NextResponse.json({ error: "unknown number" }, { status: 404 });
+  }
+
+  switch (msg.type) {
+    case "assistant-request": {
+      if (!isServiceActive(company.subscription_status) && !company.is_demo) {
+        // Subscription lapsed: answer politely instead of dropping the caller.
+        return NextResponse.json({
+          assistant: {
+            name: "Line inactive",
+            firstMessage: `Sorry, ${company.name} isn't taking calls on this line right now. Please try their main number again later. Goodbye.`,
+            endCallAfterSpoken: true,
+            model: { provider: "openai", model: "gpt-4o-mini", messages: [{ role: "system", content: "Say goodbye and end the call." }] },
+          },
+        });
+      }
+      const throttled = await shouldThrottle(company);
+      return NextResponse.json({ assistant: buildAssistant(company, { throttled }) });
+    }
+
+    case "tool-calls": {
+      const results = [];
+      for (const tc of msg.toolCallList ?? []) {
+        const args = parseArgs(tc.function.arguments);
+        results.push({ toolCallId: tc.id, result: await runTool(company, tc.function.name, args, msg) });
+      }
+      return NextResponse.json({ results });
+    }
+
+    case "end-of-call-report": {
+      const transcript = msg.artifact?.transcript ?? msg.transcript ?? null;
+      const summary = msg.analysis?.summary ?? msg.summary ?? null;
+      await supabaseAdmin()
+        .from("calls")
+        .upsert(
+          {
+            company_id: company.id,
+            vapi_call_id: msg.call?.id ?? null,
+            from_number: msg.call?.customer?.number ?? msg.customer?.number ?? null,
+            summary,
+            transcript,
+            recording_url: msg.artifact?.recordingUrl ?? msg.recordingUrl ?? null,
+            ended_reason: msg.endedReason ?? null,
+            duration_seconds: msg.durationSeconds ? Math.round(msg.durationSeconds) : null,
+          },
+          { onConflict: "vapi_call_id" },
+        );
+      // Missed-call text-back: the caller hung up before we got their details.
+      const caller = msg.call?.customer?.number ?? msg.customer?.number ?? null;
+      const ownPhones = [company.owner_phone, company.oncall_phone].filter(Boolean);
+      if (caller && !ownPhones.includes(caller) && msg.endedReason === "customer-ended-call" && (msg.durationSeconds ?? 0) < 90) {
+        const { data: row } = await supabaseAdmin()
+          .from("calls")
+          .select("job_id")
+          .eq("vapi_call_id", msg.call?.id ?? "")
+          .maybeSingle();
+        if (!row?.job_id) await sendCustomerText(company, "missed_call", null, caller);
+      }
+      // Usage alerts (80/100/150%) and Stripe overage reporting.
+      await afterCallUsage(company);
+      return NextResponse.json({ ok: true });
+    }
+
+    default:
+      return NextResponse.json({ ok: true });
+  }
+}
+
+async function runTool(company: CompanyRow, name: string, args: Record<string, string>, msg: VapiMessage) {
+  const pack = getTradePack(company.trade_pack);
+
+  if (name === "check_availability") {
+    const jobType = getJobType(pack, args.job_type);
+    const slots = await findOpenSlots(company, jobType.duration_minutes);
+    if (!slots.length) return "No open times in the next few days. Offer to have the owner call back to fit them in.";
+    return `Open times (say the label, keep the ISO for booking): ${slots.map((s) => `${s.label} = ${s.start}`).join("; ")}`;
+  }
+
+  if (name === "book_job") {
+    const callerNumber = msg.call?.customer?.number ?? msg.customer?.number ?? null;
+    const jobType = getJobType(pack, args.job_type);
+    // Plans without booking never schedule a time, whatever the model sends.
+    if (!getPlan(company.plan).features.booking) args.slot_start = "";
+    if (args.slot_start && !(await isSlotFree(company.id, args.slot_start, jobType.duration_minutes))) {
+      return "That time was just taken. Call check_availability again and offer the new times.";
+    }
+    const { jobId, jobTypeLabel, start } = await createJobFromIntake(company, {
+      source: "call",
+      customerName: args.customer_name || null,
+      customerPhone: args.callback_number || callerNumber,
+      address: args.address || null,
+      jobTypeId: args.job_type,
+      urgency: (["emergency", "urgent", "routine"].includes(args.urgency) ? args.urgency : "routine") as Urgency,
+      summary: args.summary || "Phone request",
+      slotStart: args.slot_start || null,
+      interimAdvice: args.interim_advice_given || null,
+    });
+
+    if (msg.call?.id) {
+      await supabaseAdmin()
+        .from("calls")
+        .upsert(
+          { company_id: company.id, vapi_call_id: msg.call.id, from_number: callerNumber, job_id: jobId },
+          { onConflict: "vapi_call_id" },
+        );
+    }
+    if (start) return `Booked ${jobTypeLabel}. Confirm the time with the caller and that the crew has the details.`;
+    return args.urgency === "emergency"
+      ? `Job created and the on-call technician has been texted. Tell the caller they'll get a call back shortly.`
+      : `Job logged and the office has been texted. Tell the caller they'll get a call back to set a time.`;
+  }
+
+  await sendOwnerSummary(company.owner_phone, `Unknown tool requested on a call: ${name}`);
+  return "Sorry, I couldn't do that. Take a message instead.";
+}

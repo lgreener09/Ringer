@@ -1,0 +1,104 @@
+{
+  "id": "plumbing",
+  "label": "Plumbing",
+  "worker_title": "plumber",
+  "safety_redirects": [
+    {
+      "trigger": "smell of gas, rotten-egg smell, hissing near a gas line or water heater",
+      "say": "Leave the house now, don't flip switches or use flames, and call your gas utility's emergency line or 911 from outside."
+    },
+    {
+      "trigger": "water near or in an electrical panel, outlets, or a running appliance",
+      "say": "Stay out of the water. If you can reach the main breaker safely from a dry spot, turn it off; otherwise call 911 or your electricity provider."
+    },
+    {
+      "trigger": "sewage backing up with someone feeling ill, or ceiling sagging from water",
+      "say": "Keep everyone away from the area. If anyone is unwell or the ceiling looks ready to fall, call 911."
+    }
+  ],
+  "job_types": [
+    {
+      "id": "burst_pipe",
+      "label": "Burst or leaking pipe",
+      "default_urgency": "emergency",
+      "duration_minutes": 120,
+      "questions": ["Where is the leak?", "Is water still flowing?", "Have you found the main shut-off?"],
+      "interim_advice": [
+        "Turn off the main water shut-off valve (usually where the water line enters the house, often in the basement near the meter).",
+        "If the leak is near electrical outlets or the panel, stay clear and do not touch them.",
+        "Move valuables away and use towels or buckets to limit damage.",
+        "Take photos for insurance."
+      ]
+    },
+    {
+      "id": "no_water",
+      "label": "No water / no hot water",
+      "default_urgency": "urgent",
+      "duration_minutes": 90,
+      "questions": ["Is it no water at all, or just no hot water?", "Gas or electric water heater?", "How old is the water heater?"],
+      "interim_advice": [
+        "For a gas water heater, check whether the pilot light is out but do not relight it if you smell gas.",
+        "For an electric water heater, check the breaker for the water heater.",
+        "If there's no water at all, check with neighbours or the city in case of a main break."
+      ]
+    },
+    {
+      "id": "drain_backup",
+      "label": "Clogged drain or sewer backup",
+      "default_urgency": "urgent",
+      "duration_minutes": 90,
+      "questions": ["Which drains are affected?", "Is water or sewage coming up from a floor drain?", "Any recent heavy rain?"],
+      "interim_advice": [
+        "Stop using water in the house (no flushing, laundry, dishwasher or showers) until we arrive.",
+        "Don't use chemical drain cleaners, as they can harm our tech and the pipes.",
+        "Keep children and pets away from any sewage."
+      ]
+    },
+    {
+      "id": "toilet",
+      "label": "Toilet running, leaking or clogged",
+      "default_urgency": "routine",
+      "duration_minutes": 60,
+      "questions": ["Is it leaking at the base or running constantly?", "Is it the only toilet in the house?"],
+      "interim_advice": [
+        "Turn off the small valve behind the toilet (turn clockwise) to stop water flow.",
+        "If leaking at the base, avoid using it and put a towel down."
+      ]
+    },
+    {
+      "id": "water_heater",
+      "label": "Water heater leak or replacement",
+      "default_urgency": "urgent",
+      "duration_minutes": 180,
+      "questions": ["Is it actively leaking?", "Gas or electric?", "Approximate age?"],
+      "interim_advice": [
+        "Turn off the cold water supply valve on top of the tank.",
+        "For electric, switch off its breaker. For gas, turn the control knob to OFF or PILOT.",
+        "Do not try to drain it yourself, as the water can be scalding."
+      ]
+    },
+    {
+      "id": "fixture_install",
+      "label": "Faucet, fixture or appliance install",
+      "default_urgency": "routine",
+      "duration_minutes": 90,
+      "questions": ["What needs installing?", "Do you already have the fixture?"],
+      "interim_advice": []
+    },
+    {
+      "id": "quote",
+      "label": "Estimate / quote visit",
+      "default_urgency": "routine",
+      "duration_minutes": 60,
+      "questions": ["What's the project?", "Any timeline in mind?"],
+      "interim_advice": []
+    }
+  ],
+  "emergency_signals": [
+    "water actively flowing or spraying",
+    "flooding",
+    "sewage coming up",
+    "no water at all",
+    "frozen pipe in sub-zero weather"
+  ]
+}
