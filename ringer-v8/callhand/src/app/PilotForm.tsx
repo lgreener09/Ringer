@@ -11,8 +11,8 @@ export default function PilotForm() {
   if (state.ok) {
     return (
       <div className="mk-form-done" role="status">
-        <h3>Thanks, you&apos;re on the list.</h3>
-        <p>We&apos;ll call you within one business day to set up your free pilot. It takes about 15 minutes.</p>
+        <h3>Thanks! Your pilot request is in.</h3>
+        <p>Liam will call you within one business day to set up your free pilot. It takes about 15 minutes.</p>
       </div>
     );
   }
