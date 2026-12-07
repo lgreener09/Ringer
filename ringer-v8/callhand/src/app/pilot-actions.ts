@@ -3,6 +3,7 @@
 import { z } from "zod";
 import { supabaseAdmin } from "@/lib/supabase/admin";
 import { sendSms } from "@/lib/notify";
+import { sendFounderEmail } from "@/lib/founder-email";
 
 const PilotRequest = z.object({
   name: z.string().trim().min(2, "Please enter your name").max(100),
@@ -23,7 +24,10 @@ export interface PilotState {
   error?: string;
 }
 
-/** Website pilot form. Stores the lead and texts you (FOUNDER_PHONE) right away. */
+/**
+ * Website pilot form. Stores the lead, emails you (FOUNDER_EMAIL) and,
+ * once Twilio is set up, texts you (FOUNDER_PHONE).
+ */
 export async function requestPilot(_prev: PilotState, formData: FormData): Promise<PilotState> {
   // Honeypot: real people never see or fill this field; bots usually do.
   if (String(formData.get("company_website") ?? "")) return { ok: true };
@@ -47,12 +51,30 @@ export async function requestPilot(_prev: PilotState, formData: FormData): Promi
     return { ok: false, error: "Something went wrong. Please call or email us instead." };
   }
 
-  const founder = process.env.FOUNDER_PHONE;
-  if (founder) {
-    await sendSms(
-      founder,
-      `New pilot request: ${d.shop_name} (${d.city || "city n/a"}, ${d.trucks || "?"} trucks). ${d.name} ${d.phone}. Missed calls now: ${d.missed_calls_now || "n/a"}`,
+  const summary = `New pilot request: ${d.shop_name} (${d.city || "city n/a"}, ${d.trucks || "?"} trucks). ${d.name} ${d.phone}. Missed calls now: ${d.missed_calls_now || "n/a"}`;
+
+  const founderEmail = process.env.FOUNDER_EMAIL;
+  if (founderEmail) {
+    await sendFounderEmail(
+      founderEmail,
+      `New pilot request: ${d.shop_name}`,
+      [
+        `Name: ${d.name}`,
+        `Business: ${d.shop_name}`,
+        `Phone: ${d.phone}`,
+        `Email: ${d.email}`,
+        `City: ${d.city || "n/a"}`,
+        `Trucks: ${d.trucks || "n/a"}`,
+        `Missed calls now: ${d.missed_calls_now || "n/a"}`,
+        "",
+        "Reply to this email to write back to them directly.",
+      ].join("\n"),
+      d.email,
     );
   }
+
+  const founderPhone = process.env.FOUNDER_PHONE;
+  if (founderPhone) await sendSms(founderPhone, summary);
+
   return { ok: true };
 }
