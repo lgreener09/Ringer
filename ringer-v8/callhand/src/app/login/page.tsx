@@ -15,7 +15,10 @@ async function sendLink(formData: FormData) {
     email,
     options: { emailRedirectTo: `${process.env.NEXT_PUBLIC_APP_URL}/auth/callback` },
   });
-  if (error) redirect(`/login?error=${encodeURIComponent(error.message)}`);
+  // A double tap sends two requests; the second hits Supabase's 60-second per-user limit.
+  // The first code is already on its way, so go to the code screen instead of showing an error.
+  const alreadySent = error && (error.code === "over_email_send_rate_limit" || /only request this after/i.test(error.message));
+  if (error && !alreadySent) redirect(`/login?error=${encodeURIComponent(error.message)}`);
   const jar = await cookies();
   jar.set(EMAIL_COOKIE, email, { httpOnly: true, secure: true, sameSite: "lax", path: "/login", maxAge: 60 * 60 });
   redirect("/login?sent=1");
