@@ -73,6 +73,28 @@ export async function requestPilot(_prev: PilotState, formData: FormData): Promi
     );
   }
 
+  // Confirmation to the shop owner, so they know the request landed and what happens next.
+  await sendFounderEmail(
+    d.email,
+    "Your Ringer pilot request",
+    [
+      `Hi ${d.name.split(" ")[0]},`,
+      "",
+      `Thanks for requesting a free 30-day Ringer pilot for ${d.shop_name}. I'll call you at ${d.phone} within one business day to set it up. It takes about 15 minutes.`,
+      "",
+      "Before the call, it helps to have:",
+      "- your business hours and the area you cover",
+      "- your call-out fee, or how you price jobs",
+      "- the names and mobile numbers of anyone who should get job texts",
+      "",
+      "No card and no contract. If you have questions before then, just reply to this email.",
+      "",
+      "Liam",
+      "Ringer | getringer.ca",
+    ].join("\n"),
+    founderEmail || undefined,
+  );
+
   const founderPhone = process.env.FOUNDER_PHONE;
   if (founderPhone) await sendSms(founderPhone, summary);
 
