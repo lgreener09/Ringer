@@ -1,10 +1,14 @@
+import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
 import { supabaseServer } from "@/lib/supabase/server";
 import { APP_NAME } from "@/lib/env";
 
+// The email being signed in is kept in a short-lived cookie (not the URL) between the two steps.
+const EMAIL_COOKIE = "ringer_login_email";
+
 async function sendLink(formData: FormData) {
   "use server";
-  const email = String(formData.get("email") ?? "").trim();
+  const email = String(formData.get("email") ?? "").trim().toLowerCase();
   if (!email) redirect("/login?error=Enter your email");
   const supabase = await supabaseServer();
   const { error } = await supabase.auth.signInWithOtp({
@@ -12,24 +16,76 @@ async function sendLink(formData: FormData) {
     options: { emailRedirectTo: `${process.env.NEXT_PUBLIC_APP_URL}/auth/callback` },
   });
   if (error) redirect(`/login?error=${encodeURIComponent(error.message)}`);
+  const jar = await cookies();
+  jar.set(EMAIL_COOKIE, email, { httpOnly: true, secure: true, sameSite: "lax", path: "/login", maxAge: 60 * 60 });
   redirect("/login?sent=1");
+}
+
+async function verifyCode(formData: FormData) {
+  "use server";
+  const jar = await cookies();
+  const email = jar.get(EMAIL_COOKIE)?.value;
+  if (!email) redirect("/login?error=Enter your email to get a new code");
+  const token = String(formData.get("code") ?? "").replace(/\D/g, "");
+  if (token.length < 6) redirect("/login?sent=1&error=Enter the code from the email");
+  const supabase = await supabaseServer();
+  const { error } = await supabase.auth.verifyOtp({ email, token, type: "email" });
+  if (error) redirect(`/login?sent=1&error=${encodeURIComponent("That code didn't work. Check it, or send a new one.")}`);
+  jar.delete({ name: EMAIL_COOKIE, path: "/login" });
+  redirect("/dashboard");
+}
+
+async function startOver() {
+  "use server";
+  const jar = await cookies();
+  jar.delete({ name: EMAIL_COOKIE, path: "/login" });
+  redirect("/login");
 }
 
 export default async function Login({ searchParams }: { searchParams: Promise<{ sent?: string; error?: string }> }) {
   const sp = await searchParams;
+  const jar = await cookies();
+  const pendingEmail = jar.get(EMAIL_COOKIE)?.value;
+  const showCode = Boolean(sp.sent && pendingEmail);
+
   return (
     <main className="wrap" style={{ maxWidth: 420, paddingTop: 80 }}>
       <div className="card stack">
         <h1>{APP_NAME}</h1>
-        {sp.sent ? (
-          <p>Check your email for a sign-in link.</p>
+        {showCode ? (
+          <>
+            <p>
+              We emailed a sign-in code to <strong>{pendingEmail}</strong>. Type it below, or tap the link in the email.
+            </p>
+            <form action={verifyCode} className="stack">
+              <div>
+                <label htmlFor="code">Sign-in code</label>
+                <input
+                  id="code"
+                  name="code"
+                  inputMode="numeric"
+                  autoComplete="one-time-code"
+                  pattern="[0-9 ]*"
+                  maxLength={10}
+                  required
+                  autoFocus
+                  style={{ fontSize: 22, letterSpacing: 4 }}
+                />
+              </div>
+              <button className="btn" type="submit">Sign in</button>
+              {sp.error && <p style={{ color: "var(--emergency)" }}>{sp.error}</p>}
+            </form>
+            <form action={startOver}>
+              <button className="btn secondary" type="submit">Use a different email or send a new code</button>
+            </form>
+          </>
         ) : (
           <form action={sendLink} className="stack">
             <div>
               <label htmlFor="email">Work email</label>
               <input id="email" name="email" type="email" required autoComplete="email" />
             </div>
-            <button className="btn" type="submit">Email me a sign-in link</button>
+            <button className="btn" type="submit">Email me a sign-in code</button>
             {sp.error && <p style={{ color: "var(--emergency)" }}>{sp.error}</p>}
           </form>
         )}
