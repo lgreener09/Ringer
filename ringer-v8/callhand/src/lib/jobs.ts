@@ -1,3 +1,4 @@
+import { normalizedName, phoneKey, phoneVariants } from "@/lib/voice/identity";
 import { supabaseAdmin } from "@/lib/supabase/admin";
 import { getTradePack, getJobType, type Urgency } from "@/lib/trade-packs";
 import { sendJobCard, sendOwnerSummary } from "@/lib/notify";
@@ -58,8 +59,23 @@ export interface Intake {
 export async function upsertCustomer(
   companyId: string,
   c: { name?: string | null; phone?: string | null; email?: string | null },
+  demoCall = false,
 ): Promise<string> {
   const db = supabaseAdmin();
+  const phone = demoCall ? phoneKey(c.phone) : "";
+  if (phone) {
+    const { data, error } = await db.from("customers").select("id, name")
+      .eq("company_id", companyId).in("phone", phoneVariants(phone)).order("created_at").order("id");
+    if (error) throw error;
+    const existing = normalizedName(c.name) && data?.find(row => normalizedName(row.name) === normalizedName(c.name));
+    if (existing) return existing.id;
+    // A shared phone is not authority to rename a customer or inherit their email.
+    const inserted = await db.from("customers")
+      .insert({ company_id: companyId, name: c.name?.trim(), phone, email: c.email ?? null })
+      .select("id").single();
+    if (inserted.error) throw inserted.error;
+    return inserted.data.id;
+  }
   const match = c.phone
     ? await db.from("customers").select("id, name").eq("company_id", companyId).eq("phone", c.phone).maybeSingle()
     : c.email
@@ -104,7 +120,7 @@ export async function createJobFromIntake(company: CompanyRow, intake: Intake) {
       name: intake.customerName,
       phone: intake.customerPhone,
       email: intake.customerEmail,
-    }),
+    }, company.is_demo && intake.source === "call"),
     wq.order("created_at").limit(1).maybeSingle(),
   ]);
 

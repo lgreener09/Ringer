@@ -1,0 +1,119 @@
+import { supabaseAdmin } from "@/lib/supabase/admin";
+import type { CompanyRow } from "@/lib/jobs";
+import { findOpenSlots, formatLocal } from "@/lib/scheduling";
+import { getJobType, getTradePack } from "@/lib/trade-packs";
+import { getPlan } from "@/lib/plans";
+import { shopCalendar } from "./calendar";
+import { bookingCode, digitsFor, normalizedName, phoneKey, phoneVariants } from "./identity";
+
+export type Speech = { role?: string; message?: string; content?: string };
+type Args = Record<string, string>;
+const denied = "I couldn't verify that request. Ask the shop for help. Do not disclose records or create a replacement job.";
+export const returningTool = {
+  type: "function",
+  function: {
+    name: "manage_visit",
+    description: "Verify one demo visit. Never guess credentials. For changes, first prepare then commit after a separate spoken challenge.",
+    parameters: {
+      type: "object",
+      properties: {
+        action: { type: "string", enum: ["lookup", "repeat_issue", "options", "move", "cancel"] },
+        name: { type: "string", description: "Name supplied by caller" },
+        code: { type: "string", description: "Eight digits supplied by caller, including leading zeros" },
+        day: { type: "string", description: "For options: today, tomorrow, next_week or YYYY-MM-DD" },
+        period: { type: "string", enum: ["morning", "afternoon"] },
+        slot: { type: "string", description: "For move: exact ISO start from options" },
+        commit: { type: "boolean", description: "Omit until caller speaks requested confirmation phrase" },
+      },
+      required: ["name", "code", "action"],
+    },
+  },
+};
+
+export const returningInstructions = `
+RETURNING CALLERS (after immediate safety redirects, before routine intake)
+For an existing appointment or recurring issue, ask for their booking name, then their eight-digit booking code in separate turns. Use manage_visit with the caller's exact answers. Never hint at a match, name, phone, address or time before verification. Missing code or different phone: refer to the shop. Never use book_job to change a visit.
+For an inquiry use lookup. For a repeat problem use repeat_issue and ask whether it is the same issue. Recheck current safety and urgency. Only start a new intake if they explicitly want a separate job.
+For a move, use options with their requested day, then move with their chosen ISO slot. For cancellation use cancel. First omit commit. Read the returned confirmation request and STOP. Only after the caller speaks that phrase in a separate turn repeat the same operation with commit true. A time check or vague yes never authorizes a change. Only confirm a change after explicit tool success. Never promise texts or a real dispatch.`;
+
+export async function manageVisit(company: CompanyRow, args: Args, caller: string | undefined,
+  callId: string | undefined, messages: Speech[] = [], now = new Date()) {
+  const phone = phoneKey(caller), name = normalizedName(args.name);
+  const code = typeof args.code === "string" ? args.code.replace(/[ -]/g, "") : "";
+  if (!company.is_demo || !getPlan(company.plan).features.booking || !callId || !phone || !name || !/^\d{8}$/.test(code)) return denied;
+  const db = supabaseAdmin();
+  const people = await db.from("customers").select("id, name")
+    .eq("company_id", company.id).in("phone", phoneVariants(phone));
+  if (people.error) return denied;
+  const ids = people.data.filter(p => normalizedName(p.name) === name).map(p => p.id);
+  if (!ids.length) return denied;
+  const visits = await db.from("jobs")
+    .select("id, customer_id, status, urgency, job_type, scheduled_start, scheduled_end")
+    .eq("company_id", company.id).in("customer_id", ids).eq("source", "call");
+  if (visits.error) return denied;
+  const matches = visits.data.filter(j => bookingCode(company.id, j.id, phone) === code);
+  if (matches.length !== 1) return denied;
+  const job = matches[0];
+  const type = getJobType(getTradePack(company.trade_pack), job.job_type);
+  if (args.action === "repeat_issue") {
+    return `Verified demo visit for ${type.label}. Ask if this is the same issue. No new job created.`;
+  }
+  const start = Date.parse(job.scheduled_start);
+  const current = Number.isFinite(start) ? formatLocal(job.scheduled_start, company.timezone) : "";
+  if (args.action === "lookup") {
+    return job.status === "scheduled" && current && start > +now
+      ? `Verified demo appointment: ${current}.`
+      : `Verified demo job status: ${job.status}. No upcoming scheduled time to confirm.`;
+  }
+  if (job.status !== "scheduled" || job.urgency === "emergency" || !(start > +now))
+    return "This visit cannot be changed by phone. Contact the shop.";
+  const duration = (Date.parse(job.scheduled_end) - start) / 60000;
+  if (!(duration > 0 && duration <= 1440)) return denied;
+  const { days, monday } = shopCalendar(company.timezone, now);
+  const slots = (firstDay: number, last: number, period?: string) =>
+    findOpenSlots(company, duration, { now, excludeJobId: job.id, firstDay, days: last, period });
+  if (args.action === "options") {
+    const day = args.day;
+    const first = !day || day === "today" ? 0 : day === "tomorrow" ? 1
+      : day === "next_week" ? monday : days.findIndex(d => d.key === day);
+    if (first < 0) return "Ask for a day within the next two weeks.";
+    const offers = await slots(first, day === "next_week" ? monday + 6 : day ? first : 5, args.period);
+    return offers.length ? "No change yet. Offer: " + offers.map(s => s.label + " = " + s.start).join("; ")
+      : "No matching time. Original booking unchanged.";
+  }
+  const action = args.action;
+  if (action !== "move" && action !== "cancel") return denied;
+  let target = "";
+  if (action === "move") {
+    const time = Date.parse(args.slot);
+    if (!Number.isFinite(time) || time === start) return "Choose a different opening. No change.";
+    const key = shopCalendar(company.timezone, new Date(time)).days[0].key;
+    const d = days.findIndex(day => day.key === key);
+    const hour = Number(new Intl.DateTimeFormat("en-GB", { timeZone: company.timezone, hour: "2-digit", hourCycle: "h23" }).format(time));
+    if (d < 0 || !(await slots(d, d, hour < 12 ? "morning" : "afternoon")).some(s => s.start === args.slot))
+      return "That time is unavailable. Check options again. Original booking unchanged.";
+    target = args.slot;
+  }
+  const description = target ? `move the demo appointment from ${current} to ${formatLocal(target, company.timezone)}`
+    : `cancel the demo appointment for ${current}`;
+  const minute = Math.floor(+now / 60000);
+  const challenge = (bucket: number) => digitsFor("confirm", [
+    company.id, callId, phone, job.id, job.scheduled_start, action, target, String(bucket),
+  ], 4);
+  if (String(args.commit) !== "true")
+    return `No change yet. To ${description}, please say "${action} ${challenge(minute).split("").join(" ")}". Wait for a new reply.`;
+  // Fail closed when Vapi does not provide caller speech. Never trust a model-supplied yes.
+  const last = [...messages].reverse().find(m => ["user", "bot", "assistant"].includes(m.role ?? ""));
+  if (last?.role !== "user") return "No change. Wait for explicit spoken confirmation.";
+  const reply = normalizedName(last?.message ?? last?.content).replace(/[ .,!?-]/g, "");
+  if (![minute, minute - 1].some(bucket => reply === action + challenge(bucket)))
+    return "No change. Ask for a fresh confirmation before trying again.";
+  const patch = target ? { scheduled_start: target, scheduled_end: new Date(Date.parse(target) + duration * 60000).toISOString() }
+    : { status: "cancelled" };
+  const changed = await db.from("jobs").update(patch).eq("company_id", company.id)
+    .eq("id", job.id).eq("customer_id", job.customer_id).eq("status", "scheduled")
+    .eq("scheduled_start", job.scheduled_start).eq("scheduled_end", job.scheduled_end)
+    .eq("urgency", job.urgency).eq("source", "call").select("id").maybeSingle();
+  if (changed.error || !changed.data) return "Could not confirm a change. Look up the visit again.";
+  return target ? `Demo appointment moved to ${formatLocal(target, company.timezone)}.` : "Demo appointment cancelled.";
+}
