@@ -76,3 +76,16 @@ test("unconnected shops skip Google, connected busy interval blocks a booking",a
   assert.equal(await isSlotFree("a",new Date(start).toISOString(),90),false);
   assert.equal(await isSlotFree("a",new Date(start+3600000).toISOString(),90),true);
 });
+test("Google busy time removes the first offer from the local shop schedule",async()=>{
+  const {shopCalendar}=load("voice/calendar",{},"shopCalendar");
+  const now=new Date("2026-12-17T06:00:00Z");
+  const query={select(){return this},eq(){return this},in(){return this},gte(){return this},lte(){return {data:[]}}};
+  const {findOpenSlots}=load("scheduling",{
+    shopCalendar,supabaseAdmin:()=>({from:()=>query}),fromZonedTime:s=>new Date(s+"Z"),
+    addDays:(d,n)=>new Date(+d+n*86400000),addMinutes:(d,n)=>new Date(+d+n*60000),
+    formatInTimeZone:d=>d.toISOString(),
+    calendarBusy:async()=>[[Date.parse("2026-12-17T08:00Z"),Date.parse("2026-12-17T09:30Z")]]
+  },"findOpenSlots");
+  const offers=await findOpenSlots({id:"a",timezone:"UTC",business_hours:{thu:["08:00","18:00"]}},90,{days:0,now});
+  assert.equal(offers[0].start,"2026-12-17T10:00:00.000Z");
+});

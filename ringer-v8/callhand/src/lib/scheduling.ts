@@ -49,7 +49,9 @@ export async function findOpenSlots(
     .filter((j) => (!opts.excludeJobId || j.id !== opts.excludeJobId) && j.scheduled_start && j.scheduled_end)
     .map((j) => [new Date(j.scheduled_start as string), new Date(j.scheduled_end as string)] as const);
 
-  busy.push(...await calendarBusy(company.id, now, horizon, opts.excludeJobId));
+  for (const [start, end] of await calendarBusy(company.id, now, horizon, opts.excludeJobId)) {
+    busy.push([new Date(start), new Date(end)]);
+  }
   const slots: Slot[] = [];
   const earliest = addMinutes(now, 60); // at least an hour's notice
 

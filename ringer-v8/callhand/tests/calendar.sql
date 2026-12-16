@@ -8,13 +8,13 @@ declare
   original uuid;
 begin
   insert into companies(id,name,slug) values(shop,'Calendar test',shop::text);
-  insert into jobs(id,company_id,source,status,summary,scheduled_start,scheduled_end)
-    values(visit,shop,'manual','scheduled','Example',t,t+interval '1 hour');
+  insert into jobs(id,company_id,source,status,urgency,summary,scheduled_start,scheduled_end)
+    values(visit,shop,'manual','scheduled','routine','Example',t,t+interval '1 hour');
   insert into google_connections(company_id,credential) values(shop,'placeholder');
   select event_id into strict original from google_job_sync where job_id=visit and pending;
   begin
-    insert into jobs(company_id,source,status,summary,scheduled_start,scheduled_end)
-      values(shop,'call','scheduled','Overlap',t,t+interval '1 hour');
+    insert into jobs(company_id,source,status,urgency,summary,scheduled_start,scheduled_end)
+      values(shop,'call','scheduled','routine','Overlap',t,t+interval '1 hour');
     raise exception 'Overlap was not blocked';
   exception when exclusion_violation then null;
   end;
