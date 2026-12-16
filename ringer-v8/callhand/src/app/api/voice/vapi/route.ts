@@ -155,8 +155,8 @@ async function runTool(company: CompanyRow, name: string, args: Record<string, s
     }
     const callerNumber = msg.call?.customer?.number ?? msg.customer?.number ?? null;
     const jobType = getJobType(pack, args.job_type);
-    // Plans without booking never schedule a time, whatever the model sends.
-    if (!getPlan(company.plan).features.booking) args.slot_start = "";
+    // Never turn an emergency intake into a scheduled visit, even with a model-supplied slot.
+    if (args.urgency === "emergency" || !getPlan(company.plan).features.booking) args.slot_start = "";
     if (args.slot_start && !(await isSlotFree(company.id, args.slot_start, jobType.duration_minutes))) {
       return "That time was just taken. Call check_availability again and offer the new times.";
     }
@@ -181,6 +181,12 @@ async function runTool(company: CompanyRow, name: string, args: Record<string, s
         );
     }
     const closing = 'Then ask "Is there anything else I can help you with?" and wait for their reply.';
+    if (args.urgency === "emergency") {
+      const outcome = company.is_demo
+        ? "I've saved your demo emergency request. No crew is being sent and no time is booked."
+        : "I've recorded your emergency request. Dispatch and arrival time are unconfirmed.";
+      return `Say aloud: "${outcome}" Do not promise a callback, offer slots or repeat intake. ${closing}`;
+    }
     if (start) {
       const label = formatLocal(start, company.timezone);
       const appointment = company.is_demo ? "demo appointment" : jobTypeLabel;

@@ -92,12 +92,6 @@ export async function createJobFromIntake(company: CompanyRow, intake: Intake) {
   const pack = getTradePack(company.trade_pack);
   const jobType = getJobType(pack, intake.jobTypeId);
 
-  const customerId = await upsertCustomer(company.id, {
-    name: intake.customerName,
-    phone: intake.customerPhone,
-    email: intake.customerEmail,
-  });
-
   const start = intake.slotStart ? new Date(intake.slotStart) : null;
   const end = start ? new Date(start.getTime() + jobType.duration_minutes * 60_000) : null;
 
@@ -105,7 +99,14 @@ export async function createJobFromIntake(company: CompanyRow, intake: Intake) {
   // Dispatch rules (area, skills, load) come later.
   let wq = db.from("workers").select("id, phone").eq("company_id", company.id).eq("active", true);
   if (intake.workerId) wq = wq.eq("id", intake.workerId);
-  const { data: worker } = await wq.order("created_at").limit(1).maybeSingle();
+  const [customerId, { data: worker }] = await Promise.all([
+    upsertCustomer(company.id, {
+      name: intake.customerName,
+      phone: intake.customerPhone,
+      email: intake.customerEmail,
+    }),
+    wq.order("created_at").limit(1).maybeSingle(),
+  ]);
 
   const { data: job, error } = await db
     .from("jobs")
@@ -126,6 +127,10 @@ export async function createJobFromIntake(company: CompanyRow, intake: Intake) {
     .select("id")
     .single();
   if (error) throw error;
+
+  const result = { jobId: job.id as string, jobTypeLabel: jobType.label, start: start?.toISOString() ?? null };
+  // Keep simulated calls in the dashboard without paging a real crew or owner.
+  if (company.is_demo && intake.source === "call") return result;
 
   const card = {
     id: job.id as string,
@@ -155,7 +160,7 @@ export async function createJobFromIntake(company: CompanyRow, intake: Intake) {
       (intake.address ? ` at ${intake.address}` : ""),
   );
 
-  // Text the homeowner: booking confirmation, or "on-call has your details" for emergencies.
+  // Text the homeowner: booking confirmation, or receipt for emergencies.
   const textJob = {
     id: job.id as string,
     scheduled_start: start?.toISOString() ?? null,
@@ -166,5 +171,5 @@ export async function createJobFromIntake(company: CompanyRow, intake: Intake) {
   if (start) await sendCustomerText(company, "confirmation", textJob);
   else if (intake.urgency === "emergency") await sendCustomerText(company, "emergency_ack", textJob);
 
-  return { jobId: job.id as string, jobTypeLabel: jobType.label, start: start?.toISOString() ?? null };
+  return result;
 }
