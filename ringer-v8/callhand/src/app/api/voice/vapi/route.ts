@@ -195,22 +195,21 @@ async function runTool(company: CompanyRow, name: string, args: Record<string, s
           { onConflict: "vapi_call_id" },
         );
     }
-    const closing = 'Then ask "Is there anything else I can help you with?" and wait for their reply.';
     if (args.urgency === "emergency") {
       const outcome = company.is_demo
         ? "I've saved your demo emergency request. No crew is being sent and no time is booked."
         : "I've recorded your emergency request. Dispatch and arrival time are unconfirmed.";
-      return `Say aloud: "${outcome}" Do not promise a callback, offer slots or repeat intake. ${closing}`;
+      return `Say aloud: "${outcome}" Do not promise a callback, offer slots or repeat intake.`;
     }
     if (start) {
       const label = formatLocal(start, company.timezone);
       const appointment = company.is_demo ? "demo appointment" : jobTypeLabel;
-      return `Booked. Say aloud: "Your ${appointment} is booked for ${label}." ${closing}`;
+      return `Booked. Say aloud: "Your ${appointment} is booked for ${label}."`;
     }
     const result = company.is_demo
       ? "Demo request recorded. No appointment or real dispatch. Do not promise a callback."
       : "Request recorded without an appointment. Do not claim anyone received a notification.";
-    return `Tell the caller the outcome: ${result} ${closing}`;
+    return `Tell the caller the outcome: ${result}`;
   }
 
   await sendOwnerSummary(company.owner_phone, `Unknown tool requested on a call: ${name}`);
