@@ -78,6 +78,14 @@
       ]
     },
     {
+      "id": "fixture_repair",
+      "label": "Dripping faucet or contained sink leak repair",
+      "default_urgency": "routine",
+      "duration_minutes": 90,
+      "questions": ["Where is the water going?", "Is the leak contained?"],
+      "interim_advice": []
+    },
+    {
       "id": "fixture_install",
       "label": "Faucet, fixture or appliance install",
       "default_urgency": "routine",
