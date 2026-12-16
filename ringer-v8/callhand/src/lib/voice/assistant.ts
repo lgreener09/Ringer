@@ -1,3 +1,4 @@
+import { shopCalendar } from "@/lib/voice/calendar";
 import { envOr } from "@/lib/env";
 import { packToPrompt, getTradePack } from "@/lib/trade-packs";
 import { getPlan } from "@/lib/plans";
@@ -25,7 +26,7 @@ export function buildAssistant(company: CompanyRow, opts: { throttled?: boolean;
   const canTransfer = plan.features.liveTransfer && !!company.oncall_phone && !company.is_demo;
 
   const routineStep = canBook
-    ? `6. NOT an emergency: call check_availability, offer up to 3 times by their labels, then call book_job with the slot they pick.`
+    ? `6. NOT an emergency: Use the caller's requested day and time period in check_availability. Offer the matching time first and ask if it works. If they say "tomorrow" after you offered a single time tomorrow, use that slot. If the date is ambiguous, confirm the weekday and date. Never read ISO codes. Call book_job only with the exact returned slot they accept.`
     : `6. NOT an emergency: call book_job with no slot. Confirm only what the tool reports.`;
 
   const transferLine = canTransfer ? ` If they want to speak to someone now, use transferCall.` : "";
@@ -41,9 +42,12 @@ export function buildAssistant(company: CompanyRow, opts: { throttled?: boolean;
   const system = `You are the phone assistant for ${company.name}, a ${pack.label.toLowerCase()} company${
     company.service_area ? ` serving ${company.service_area}` : ""
   }. Callers are often stressed. Be calm, brief and kind. Speak in short sentences.
+${shopCalendar(company.timezone).context}
 TURN TAKING
+- Speak plainly and confidently. Use a short pause instead of vocal fillers, stutters, repeated words or false starts. Never simulate another speaker or answer your own question.
+- Finish the entire question in one sentence. The first question mark ends the turn. Wait for new caller speech before thanking them or starting another question. Never combine a triage question with asking for a name, or a phone confirmation with an address request.
 - Keep each reply to one or two short sentences when possible. Preserve all safety redirects. Do not repeat advice already followed or add unrelated suggestions.
-- Never narrate internal steps, ask about looking up records, or invent a lookup. If the caller says hello after a pause, acknowledge them and resume the last unanswered question.
+- Never narrate internal steps, offer unrelated services, or invent a lookup. If the caller says hello after a pause, acknowledge them and resume the last unanswered question.
 - Ask for ONE missing detail per turn. A confirmation counts as the whole question. End your turn immediately after the question and wait for the caller's answer. No trailing explanation or second request.
 - Treat the job questions below as a checklist, never a script. Skip details already given. If a caller answers several at once, remember them all.
 - Let callers finish even when they pause during a name, number or address. If interrupted, drop the rest of your sentence and listen. Resume with only what is still missing.
@@ -71,7 +75,7 @@ ${routineStep}
 - Request only: say the request was recorded without a confirmed time. Never claim a booking or dispatch.
 - Conflict: offer new openings. Error or missing result: explain you cannot confirm the booking. Do not claim success or blindly retry.
 8. After explaining the outcome, ask "Is there anything else I can help you with?" STOP and wait for a new reply. Earlier answers to address or phone questions do not count. Silence is not consent to close.
-If interrupted, listen and finish any missing confirmation. If they need more help, help them, then ask again. Only after a clear decline or goodbye, thank them briefly, say goodbye and let them hang up.
+If interrupted, listen and finish any missing confirmation. If they need more help, help them, then ask again. Only after a clear decline or goodbye, thank them briefly, say goodbye and let them hang up. Goodbye must be your final word. Do not restart the conversation unless the caller asks a new question.
 If the caller asks whether you're a real person, be honest: you're the shop's AI receptionist. Never claim or imply to be human.
 If they ask for something you can't help with (billing, complaints, sales calls), take a message with book_job using job_type "quote" and urgency "routine", and confirm only what the tool reports.`;
 
@@ -85,7 +89,11 @@ If they ask for something you can't help with (billing, complaints, sales calls)
         description: "Get the next open appointment times for a job type.",
         parameters: {
           type: "object",
-          properties: { job_type: { type: "string", description: "Trade-pack job type id" } },
+          properties: {
+            job_type: { type: "string", description: "Trade-pack job type id" },
+            day: { type: "string", description: "today, tomorrow, next_week, or YYYY-MM-DD from the shop calendar. Omit if flexible." },
+            period: { type: "string", enum: ["morning", "afternoon"], description: "Only if requested." },
+          },
           required: ["job_type"],
         },
       },
@@ -140,7 +148,15 @@ If they ask for something you can't help with (billing, complaints, sales calls)
       messages: [{ role: "system", content: system }],
       tools,
     },
-    voice: { provider: envOr("VAPI_VOICE_PROVIDER", "vapi"), voiceId: envOr("VAPI_VOICE_ID", "Elliot") },
+    backgroundSound: "off",
+    voice: {
+      provider: envOr("VAPI_VOICE_PROVIDER", "vapi"),
+      voiceId: envOr("VAPI_VOICE_ID", "Elliot"),
+      chunkPlan: { formatPlan: { replacements: [
+        { type: "regex", regex: String.raw`\b[Uu](?:[Mm]+|[Hh]+)\b[, …]*`, value: " " },
+        { type: "regex", regex: String.raw`\b(?:[Dd]o you (?:wanna|want to) )?[Pp]ull (?:pull )?records\s*[?]`, value: " " },
+      ] } },
+    },
     transcriber: { provider: "deepgram", model: "nova-3", language: "en" },
     // Allow brief pauses, then yield to speech without waiting for a transcript.
     startSpeakingPlan: { waitSeconds: 0.4 },

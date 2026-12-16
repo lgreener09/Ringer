@@ -1,3 +1,5 @@
+import { formatInTimeZone } from "date-fns-tz";
+import { shopCalendar } from "@/lib/voice/calendar";
 import { NextResponse } from "next/server";
 import { supabaseAdmin } from "@/lib/supabase/admin";
 import { buildAssistant, validCallerId } from "@/lib/voice/assistant";
@@ -135,10 +137,23 @@ async function runTool(company: CompanyRow, name: string, args: Record<string, s
 
   if (name === "check_availability") {
     const jobType = getJobType(pack, args.job_type);
-    const slots = await findOpenSlots(company, jobType.duration_minutes);
-    if (!slots.length && company.is_demo) return "No demo times available. Do not promise a callback.";
-    if (!slots.length) return "No open times in the next few days. Offer to have the owner call back to fit them in.";
-    return `Open times (say the label, keep the ISO for booking): ${slots.map((s) => `${s.label} = ${s.start}`).join("; ")}`;
+    const now = new Date();
+    const { days, monday, context } = shopCalendar(company.timezone, now);
+    const day = typeof args.day === "string" ? args.day.trim().toLowerCase() : "";
+    const firstDay = !day || day === "today" ? 0 : day === "tomorrow" ? 1
+      : day === "next_week" ? monday : days.findIndex(d => d.key === day);
+    if (firstDay < 0) return `${context} Ask for a date within this calendar. No availability checked.`;
+    const lastDay = day === "next_week" ? monday + 6 : day ? firstDay : 5;
+    const slots = await findOpenSlots(company, jobType.duration_minutes, {
+      now, firstDay, days: lastDay, period: args.period,
+    });
+    if (!slots.length) return "No openings in the requested window. Ask if another time would work. Do not promise a callback.";
+    const offers = slots.map(s => {
+      const date = formatInTimeZone(new Date(s.start), company.timezone, "yyyy-MM-dd");
+      const relative = date === days[0].key ? "today, " : date === days[1].key ? "tomorrow, " : "";
+      return `${relative}${s.label} = ${s.start}`;
+    });
+    return `Open times (say the local label, keep the ISO for booking): ${offers.join("; ")}`;
   }
 
   if (name === "book_job") {

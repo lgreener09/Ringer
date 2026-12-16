@@ -1,5 +1,6 @@
-import { addDays, addMinutes, format } from "date-fns";
-import { fromZonedTime, toZonedTime, formatInTimeZone } from "date-fns-tz";
+import { shopCalendar } from "@/lib/voice/calendar";
+import { addDays, addMinutes } from "date-fns";
+import { fromZonedTime, formatInTimeZone } from "date-fns-tz";
 import { supabaseAdmin } from "@/lib/supabase/admin";
 
 export interface Slot {
@@ -24,7 +25,7 @@ const DAY_KEYS = ["sun", "mon", "tue", "wed", "thu", "fri", "sat"] as const;
 export async function findOpenSlots(
   company: CompanyHours,
   durationMinutes: number,
-  opts: { days?: number; max?: number; stepMinutes?: number; now?: Date } = {},
+  opts: { days?: number; max?: number; stepMinutes?: number; now?: Date; firstDay?: number; period?: string } = {},
 ): Promise<Slot[]> {
   const days = opts.days ?? 5;
   const max = opts.max ?? 3;
@@ -32,6 +33,7 @@ export async function findOpenSlots(
   const now = opts.now ?? new Date();
   const tz = company.timezone;
 
+  const calendar = shopCalendar(tz, now);
   const horizon = addDays(now, days + 1);
   const { data: jobs } = await supabaseAdmin()
     .from("jobs")
@@ -48,17 +50,20 @@ export async function findOpenSlots(
   const slots: Slot[] = [];
   const earliest = addMinutes(now, 60); // at least an hour's notice
 
-  for (let d = 0; d <= days && slots.length < max; d++) {
-    const localDay = toZonedTime(addDays(now, d), tz);
-    const hours = company.business_hours[DAY_KEYS[localDay.getDay()]];
+  for (let d = opts.firstDay ?? 0; d <= days && d < calendar.days.length && slots.length < max; d++) {
+    const localDay = calendar.days[d];
+    const hours = company.business_hours[DAY_KEYS[localDay.index]];
     if (!hours) continue;
 
-    const dateStr = format(localDay, "yyyy-MM-dd");
+    const dateStr = localDay.key;
     const open = fromZonedTime(`${dateStr}T${hours[0]}:00`, tz);
     const close = fromZonedTime(`${dateStr}T${hours[1]}:00`, tz);
 
+    const noon = fromZonedTime(`${dateStr}T12:00:00`, tz);
     for (let start = open; addMinutes(start, durationMinutes) <= close && slots.length < max; start = addMinutes(start, step)) {
       const end = addMinutes(start, durationMinutes);
+      if (opts.period === "morning" && start >= noon) break;
+      if (opts.period === "afternoon" && start < noon) continue;
       if (start < earliest) continue;
       if (busy.some(([bs, be]) => start < be && end > bs)) continue;
       slots.push({
