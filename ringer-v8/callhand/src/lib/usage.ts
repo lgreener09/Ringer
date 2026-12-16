@@ -24,8 +24,8 @@ export function periodStart(company: Pick<UsageCompany, "current_period_start">,
   return start;
 }
 
-export async function minutesUsed(companyId: string, since: Date): Promise<number> {
-  const { data } = await supabaseAdmin()
+export async function minutesUsed(companyId: string, since: Date, db: ReturnType<typeof supabaseAdmin>): Promise<number> {
+  const { data } = await db
     .from("calls")
     .select("duration_seconds")
     .eq("company_id", companyId)
@@ -44,9 +44,10 @@ export interface UsageSummary {
   overage: number;
 }
 
-export async function usageSummary(company: UsageCompany): Promise<UsageSummary> {
+// The dashboard passes its signed-in client. Only backend tasks use the admin client.
+export async function usageSummary(company: UsageCompany, db: ReturnType<typeof supabaseAdmin>): Promise<UsageSummary> {
   const start = periodStart(company);
-  const used = await minutesUsed(company.id, start);
+  const used = await minutesUsed(company.id, start, db);
   const included = getPlan(company.plan).includedMinutes;
   return {
     periodStart: start,
@@ -62,7 +63,7 @@ export async function usageSummary(company: UsageCompany): Promise<UsageSummary>
 export async function shouldThrottle(company: UsageCompany): Promise<boolean> {
   const plan = getPlan(company.plan);
   if (plan.overagePerMinuteCad !== null || company.is_demo) return false;
-  const u = await usageSummary(company);
+  const u = await usageSummary(company, supabaseAdmin());
   return u.percent >= 150;
 }
 
@@ -74,7 +75,7 @@ export async function afterCallUsage(company: UsageCompany): Promise<void> {
   if (company.is_demo) return;
   const db = supabaseAdmin();
   const plan = getPlan(company.plan);
-  const u = await usageSummary(company);
+  const u = await usageSummary(company, db);
 
   for (const level of [80, 100, 150]) {
     if (u.percent < level) continue;
