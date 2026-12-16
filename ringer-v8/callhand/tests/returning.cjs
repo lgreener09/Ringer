@@ -48,9 +48,10 @@ function fixture() {
 }
 test("shared number separates names, reuses formatted variants",async()=>{
   const {customers,upsertCustomer}=fixture();
-  assert.equal(await upsertCustomer("a",{name:"  LIAM ",phone:caller}),"one");
-  assert.equal(await upsertCustomer("a",{name:"Dan",phone:caller}),"two");
-  assert.equal(await upsertCustomer("a",{name:"dan",phone:"416-555-0123"}),"two");
+  assert.equal(await upsertCustomer("a",{name:"  LIAM ",phone:caller},true),"one");
+  assert.equal(await upsertCustomer("a",{name:"Dan",phone:caller},true),"two");
+  assert.equal(await upsertCustomer("a",{name:"dan",phone:"416-555-0123"},true),"two");
+  assert.equal(await upsertCustomer("a",{name:"Other",phone:caller}),"two");
   assert.deepEqual(customers.map(c=>c.name),["Liam","Dan"]);
 });
 test("tenant, phone, name, reference and demo boundaries",async()=>{

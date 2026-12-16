@@ -59,9 +59,10 @@ export interface Intake {
 export async function upsertCustomer(
   companyId: string,
   c: { name?: string | null; phone?: string | null; email?: string | null },
+  demoCall = false,
 ): Promise<string> {
   const db = supabaseAdmin();
-  const phone = phoneKey(c.phone);
+  const phone = demoCall ? phoneKey(c.phone) : "";
   if (phone) {
     const { data, error } = await db.from("customers").select("id, name")
       .eq("company_id", companyId).in("phone", phoneVariants(phone)).order("created_at").order("id");
@@ -119,7 +120,7 @@ export async function createJobFromIntake(company: CompanyRow, intake: Intake) {
       name: intake.customerName,
       phone: intake.customerPhone,
       email: intake.customerEmail,
-    }),
+    }, company.is_demo && intake.source === "call"),
     wq.order("created_at").limit(1).maybeSingle(),
   ]);
 

@@ -43,7 +43,7 @@ export async function findOpenSlots(
     .gte("scheduled_end", now.toISOString())
     .lte("scheduled_start", horizon.toISOString());
 
-  if (error) throw error;
+  if (error && opts.excludeJobId) throw error;
   const busy = (jobs ?? [])
     .filter((j) => (!opts.excludeJobId || j.id !== opts.excludeJobId) && j.scheduled_start && j.scheduled_end)
     .map((j) => [new Date(j.scheduled_start as string), new Date(j.scheduled_end as string)] as const);

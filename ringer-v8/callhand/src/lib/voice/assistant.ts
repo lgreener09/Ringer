@@ -59,7 +59,7 @@ ${packToPrompt(pack)}
 
 ${profileToPrompt(company)}
 
-${company.is_demo && caller && canBook ? returningInstructions : "Refer existing booking changes to the shop. Do not create a duplicate booking."}
+${!company.is_demo ? "" : caller && canBook ? returningInstructions : "Refer existing booking changes to the shop. Do not create a duplicate booking."}
 
 CALL FLOW
 1. Find out what's wrong. Listen first.
