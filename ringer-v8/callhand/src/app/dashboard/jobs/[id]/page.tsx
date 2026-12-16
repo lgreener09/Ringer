@@ -1,3 +1,4 @@
+import { CrewMessage } from "./crew-message";
 import { StatusButton } from "./status-button";
 import Link from "next/link";
 import { notFound } from "next/navigation";
@@ -181,28 +182,17 @@ export default async function JobDetail({
             <h2>Crew</h2>
             <form action={assignWorker} className="stack">
               <input type="hidden" name="id" value={job.id} />
-              <div>
-                <label htmlFor="worker">Assigned to</label>
-                <select id="worker" name="worker_id" defaultValue={job.worker?.id ?? ""}>
-                  <option value="">Unassigned</option>
-                  {workers.map((w) => (
-                    <option key={w.id} value={w.id}>{w.name} · {fmtPhone(w.phone)}{!w.active && " (paused)"}</option>
-                  ))}
-                </select>
-              </div>
-              <label className="row" style={{ fontWeight: 500 }}>
-                <input type="checkbox" name="notify" disabled={!canText} /> Text them the job details
-              </label>
-              {!canText && <small>Texting is unavailable here. You can still save the assignment.</small>}
-              <details>
-                <summary style={{ cursor: "pointer" }}>Preview job text</summary>
-                <p style={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>{jobCardText({
+              <CrewMessage
+                key={job.worker?.id ?? "unassigned"}
+                recipients={workers.map(w => ({ id: w.id, name: w.name, active: w.active, phone: fmtPhone(w.phone) }))}
+                assigned={job.worker?.id ?? ""}
+                canText={canText}
+                message={jobCardText({
                   id: job.id, urgency: job.urgency, jobTypeLabel: jobType.label, summary: job.summary,
                   customerName: job.customer?.name ?? null, customerPhone: job.customer?.phone ?? null,
                   address: job.address, scheduledStart: job.scheduled_start, timezone: tz, source: job.source,
-                })}</p>
-              </details>
-              <button className="btn secondary" type="submit">Save</button>
+                })}
+              />
             </form>
             {workers.length === 0 && <p className="muted" style={{ margin: 0 }}>No crew yet. <Link href="/dashboard/crew">Add your crew</Link>.</p>}
           </section>

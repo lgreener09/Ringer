@@ -54,7 +54,7 @@ export function jobCardText(job: JobCard): string {
     job.address ? `Address: ${job.address}` : null,
     job.address ? `Map: ${mapsLink(job.address)}` : null,
     `Details: ${job.summary}`,
-    `Via ${job.source} · ${process.env.NEXT_PUBLIC_APP_URL ?? ""}/dashboard/jobs/${job.id}`,
+    `Via ${job.source}${process.env.NEXT_PUBLIC_APP_URL ? ` · ${process.env.NEXT_PUBLIC_APP_URL}/dashboard/jobs/${job.id}` : ""}`,
   ];
   return lines.filter(Boolean).join("\n");
 }
