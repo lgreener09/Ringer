@@ -1,0 +1,41 @@
+name: Calendar preview checks
+on:
+  push:
+    branches: [test/receptionist-turn-taking]
+    paths:
+      - 'ringer-v8/callhand/**'
+      - '.github/workflows/calendar-preview.yml'
+permissions:
+  contents: read
+jobs:
+  preview:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    defaults:
+      run:
+        working-directory: ringer-v8/callhand
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: node --test tests/*.cjs
+      - run: npm ci --ignore-scripts --no-audit --no-fund && npm run typecheck
+      - name: Test migration on an isolated runner
+        if: always()
+        run: |
+          sudo systemctl start postgresql
+          sudo -u postgres createdb ringer_test
+          sudo -u postgres psql -v ON_ERROR_STOP=1 -d ringer_test <<'SQL'
+          create role anon;
+          create role authenticated;
+          create role service_role;
+          create schema auth;
+          create table auth.users (id uuid primary key);
+          create function auth.uid() returns uuid language sql as 'select null::uuid';
+          SQL
+          for sql in supabase/migrations/*.sql tests/calendar.sql; do
+            sudo -u postgres psql -v ON_ERROR_STOP=1 -d ringer_test < "$sql"
+          done
