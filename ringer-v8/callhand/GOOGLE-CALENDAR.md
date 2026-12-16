@@ -21,6 +21,10 @@ Each owner can connect a Google account in **Settings → Google Calendar**. Rin
 5. Redeploy the preview. Use **Connect Google Calendar** with a test account. Upcoming scheduled and dispatched appointments are queued on connection. New writes trigger a sync attempt after the request. **Retry sync** runs up to eight pending items. Refresh to see the count. For an isolated test of background retries, call GET `/api/cron/calendar` with the configured Bearer cron secret. The scheduled retry runs every five minutes on a production deployment.
 6. Keep the encryption key stable. Losing it requires disconnecting and connecting again. Disconnect deletes the stored credential and stops new syncs. It leaves published events in Google. Revoke the app separately in the Google account to remove the grant.
 
+## Preview sign-in
+
+Set NEXT_PUBLIC_APP_URL to the stable HTTPS branch origin without a trailing slash. In the isolated Supabase project, set Site URL to that origin and add the same origin followed by /auth/callback to Redirect URLs. Keep the Google OAuth callback on /api/google/calendar. After a preview rebuild, use the branch URL for both sign-in and Settings. Stop if you see live customers or jobs.
+
 ## Checks
 
 Run `node --test tests/*.cjs` on Node 24. The tests use mocks. Then verify these cases against the isolated project.
