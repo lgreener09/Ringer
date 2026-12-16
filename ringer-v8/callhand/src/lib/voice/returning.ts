@@ -6,14 +6,14 @@ import { getPlan } from "@/lib/plans";
 import { shopCalendar } from "./calendar";
 import { bookingCode, digitsFor, normalizedName, phoneKey, phoneVariants } from "./identity";
 
-export type Speech = { role?: string; message?: string; content?: string };
+export type Speech = { role?: string; message?: string; content?: string; result?: unknown };
 type Args = Record<string, string>;
 const denied = "I couldn't verify that request. Ask the shop for help. Do not disclose records or create a replacement job.";
 export const returningTool = {
   type: "function",
   function: {
     name: "manage_visit",
-    description: "Verify one demo visit. Never guess credentials. For changes, first prepare then commit after a separate spoken challenge.",
+    description: "Verify one demo visit. Never guess credentials. For changes, first prepare then commit after explicit confirmation of the exact change.",
     parameters: {
       type: "object",
       properties: {
@@ -23,7 +23,7 @@ export const returningTool = {
         day: { type: "string", description: "For options: today, tomorrow, next_week or YYYY-MM-DD" },
         period: { type: "string", enum: ["morning", "afternoon"] },
         slot: { type: "string", description: "For move: exact ISO start from options" },
-        commit: { type: "boolean", description: "Omit until caller speaks requested confirmation phrase" },
+        commit: { type: "boolean", description: "True only after a fresh yes to the move question or the exact cancellation phrase" },
       },
       required: ["name", "code", "action"],
     },
@@ -34,7 +34,42 @@ export const returningInstructions = `
 RETURNING CALLERS (after immediate safety redirects, before routine intake)
 For an existing appointment or recurring issue, ask for their booking name, then their eight-digit booking code in separate turns. Use manage_visit with the caller's exact answers. Never hint at a match, name, phone, address or time before verification. Missing code or different phone: refer to the shop. Never use book_job to change a visit.
 For an inquiry use lookup. For a repeat problem use repeat_issue and ask whether it is the same issue. Recheck current safety and urgency. Only start a new intake if they explicitly want a separate job.
-For a move, use options with their requested day, then move with their chosen ISO slot. For cancellation use cancel. First omit commit. Read the returned confirmation request and STOP. Only after the caller speaks that phrase in a separate turn repeat the same operation with commit true. A time check or vague yes never authorizes a change. Only confirm a change after explicit tool success. Never promise texts or a real dispatch.`;
+When asked to reschedule, use options with the requested day. If multiple choices, ask which one and call move without commit for the chosen ISO slot. Whenever the tool returns a move question, ask it exactly once, word for word. Never speak internal fields or ask for numbers to move. STOP. Only after a direct yes to that question, call move with the exact proposed slot and commit true. A correction, question or refusal never counts. If they change their mind, leave the appointment alone. If the check fails, offer a fresh proposal.
+For cancellation use cancel without commit. Read the returned cancellation request and STOP. Only after the caller speaks that phrase in a separate turn repeat cancel with commit true. Only confirm a change after explicit tool success. Never promise texts or a real dispatch.`;
+
+function spokenDate(iso: string, timeZone: string) {
+  const fmt = new Intl.DateTimeFormat("en-US", {
+    timeZone, weekday: "long", month: "long", day: "numeric", hour: "numeric", minute: "2-digit",
+  });
+  return fmt.format(new Date(iso)).replace(":00", "").replace(/\s+/g, " ");
+}
+
+// Compare the actual readback, allowing TTS to spell out day numbers and hours.
+function words(text: unknown) {
+  const ordinals = "first second third fourth fifth sixth seventh eighth ninth tenth eleventh twelfth thirteenth fourteenth fifteenth sixteenth seventeenth eighteenth nineteenth twentieth twenty-first twenty-second twenty-third twenty-fourth twenty-fifth twenty-sixth twenty-seventh twenty-eighth twenty-ninth thirtieth thirty-first".split(" ");
+  const hours = "one two three four five six seven eight nine ten eleven twelve".split(" ");
+  return normalizedName(text).replace(/([0-9]+)(?:st|nd|rd|th)\b/g, "$1")
+    .replace(/\b(twenty|thirty)[ -](\w+)\b/g, "$1-$2")
+    .replace(/\b[a-z-]+\b/g, w => {
+      const n = Math.max(ordinals.indexOf(w), hours.indexOf(w));
+      return n < 0 ? w : String(n + 1);
+    }).replace(/:00\b/g, "").replace(/[\s,.?]/g, "");
+}
+
+function confirmedMove(messages: Speech[], question: string, receipts: string[]) {
+  // Only trust the most recent server result followed by one question and one answer.
+  const turns = messages.filter(m => ["user","bot","assistant","tool","tool_call_result"].includes(m.role ?? "")
+    && (m.role === "tool" || m.role === "tool_call_result" || normalizedName(m.message ?? m.content)));
+  if (turns.length < 3) return false;
+  const [tool, bot, user] = turns.slice(-3);
+  if (!["tool", "tool_call_result"].includes(tool.role ?? "") ||
+      !["bot", "assistant"].includes(bot.role ?? "") || user.role !== "user") return false;
+  const result = String(tool.result ?? tool.content ?? tool.message ?? "");
+  if (!receipts.some(r => result.includes("move-ref=" + r))) return false;
+  if (words(bot.message ?? bot.content) !== words(question)) return false;
+  return /^(yes|yep|yeah)( please| that works| that's correct| go ahead)?[.!]*$/.test(
+    normalizedName(user.message ?? user.content).replace(/,/g, "").replace(/’/g, "'"));
+}
 
 export async function manageVisit(company: CompanyRow, args: Args, caller: string | undefined,
   callId: string | undefined, messages: Speech[] = [], now = new Date()) {
@@ -72,12 +107,21 @@ export async function manageVisit(company: CompanyRow, args: Args, caller: strin
   const { days, monday } = shopCalendar(company.timezone, now);
   const slots = (firstDay: number, last: number, period?: string) =>
     findOpenSlots(company, duration, { now, excludeJobId: job.id, firstDay, days: last, period });
+  const minute = Math.floor(+now / 60000);
+  function proposal(target: string) {
+    const question = `Should I move your appointment from ${spokenDate(job.scheduled_start, company.timezone)} to ${spokenDate(target, company.timezone)}?`;
+    const receipts = [minute, minute - 1].map(bucket => digitsFor("move", [
+      company.id, callId!, phone, job.id, job.scheduled_start, job.scheduled_end, target, String(bucket),
+    ], 12));
+    return { question, receipts, prompt: `No change yet. Ask exactly: "${question}" Wait for yes. Internal only: slot=${target} move-ref=${receipts[0]}` };
+  }
   if (args.action === "options") {
     const day = args.day;
     const first = !day || day === "today" ? 0 : day === "tomorrow" ? 1
       : day === "next_week" ? monday : days.findIndex(d => d.key === day);
     if (first < 0) return "Ask for a day within the next two weeks.";
     const offers = await slots(first, day === "next_week" ? monday + 6 : day ? first : 5, args.period);
+    if (offers.length === 1) return proposal(offers[0].start).prompt;
     return offers.length ? "No change yet. Offer: " + offers.map(s => s.label + " = " + s.start).join("; ")
       : "No matching time. Original booking unchanged.";
   }
@@ -94,20 +138,24 @@ export async function manageVisit(company: CompanyRow, args: Args, caller: strin
       return "That time is unavailable. Check options again. Original booking unchanged.";
     target = args.slot;
   }
-  const description = target ? `move the demo appointment from ${current} to ${formatLocal(target, company.timezone)}`
-    : `cancel the demo appointment for ${current}`;
-  const minute = Math.floor(+now / 60000);
-  const challenge = (bucket: number) => digitsFor("confirm", [
-    company.id, callId, phone, job.id, job.scheduled_start, action, target, String(bucket),
-  ], 4);
-  if (String(args.commit) !== "true")
-    return `No change yet. To ${description}, please say "${action} ${challenge(minute).split("").join(" ")}". Wait for a new reply.`;
-  // Fail closed when Vapi does not provide caller speech. Never trust a model-supplied yes.
-  const last = [...messages].reverse().find(m => ["user", "bot", "assistant"].includes(m.role ?? ""));
-  if (last?.role !== "user") return "No change. Wait for explicit spoken confirmation.";
-  const reply = normalizedName(last?.message ?? last?.content).replace(/[ .,!?-]/g, "");
-  if (![minute, minute - 1].some(bucket => reply === action + challenge(bucket)))
-    return "No change. Ask for a fresh confirmation before trying again.";
+  if (target) {
+    const offer = proposal(target);
+    if (String(args.commit) !== "true") return offer.prompt;
+    if (!confirmedMove(messages, offer.question, offer.receipts))
+      return "No change. Ask for a fresh confirmation before trying again.";
+  } else {
+    const challenge = (bucket: number) => digitsFor("confirm", [
+      company.id, callId, phone, job.id, job.scheduled_start, action, target, String(bucket),
+    ], 4);
+    if (String(args.commit) !== "true")
+      return `No change yet. To cancel the demo appointment for ${current}, please say "${action} ${challenge(minute).split("").join(" ")}". Wait for a new reply.`;
+    // Fail closed when Vapi does not provide caller speech. Never trust a model-supplied yes.
+    const last = [...messages].reverse().find(m => ["user", "bot", "assistant"].includes(m.role ?? ""));
+    if (last?.role !== "user") return "No change. Wait for explicit spoken confirmation.";
+    const reply = normalizedName(last?.message ?? last?.content).replace(/[ .,!?-]/g, "");
+    if (![minute, minute - 1].some(bucket => reply === action + challenge(bucket)))
+      return "No change. Ask for a fresh confirmation before trying again.";
+  }
   const patch = target ? { scheduled_start: target, scheduled_end: new Date(Date.parse(target) + duration * 60000).toISOString() }
     : { status: "cancelled" };
   const changed = await db.from("jobs").update(patch).eq("company_id", company.id)

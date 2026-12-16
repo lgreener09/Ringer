@@ -42,8 +42,8 @@ function fixture() {
   const {manageVisit}=load("voice/returning",deps,"manageVisit");
   const {upsertCustomer}=load("jobs",deps,"upsertCustomer");
   const code=identity.bookingCode("a","j1",caller);
-  const call=(args={},speech="",company=shop,phone=caller,id="call")=>manageVisit(company,
-    {name:"liam",code,action:"lookup",...args},phone,id,[{role:"user",message:speech}],now);
+  const call=(args={},speech="",company=shop,phone=caller,id="call",at=now)=>manageVisit(company,
+    {name:"liam",code,action:"lookup",...args},phone,id,Array.isArray(speech)?speech:[{role:"user",message:speech}],at);
   return {job,customers,call,upsertCustomer};
 }
 test("shared number separates names, reuses formatted variants",async()=>{
@@ -64,15 +64,30 @@ test("tenant, phone, name, reference and demo boundaries",async()=>{
 });
 test("move preserves duration and requires the same call and an offered slot",async()=>{
   const {call,job}=fixture(), args={action:"move",slot};
-  assert.match(await call({action:"options",day:"tomorrow"}),/Friday/);
+  const result=await call({action:"options",day:"2026-12-18"});
+  const question=result.split('"')[1];
+  assert.match(question,/Thursday.*2 PM.*Friday.*10 AM/);
+  assert.doesNotMatch(question,/move [0-9]/);
   assert.match(await call({...args,slot:"2026-12-18T16:00:00.000Z"}),/unavailable/);
-  const phrase=(await call(args)).split('"')[1];
   const commit={...args,commit:true};
+  const turns=[{role:"tool_call_result",result},{role:"bot",message:question},{role:"user",message:"Yes."}];
   assert.match(await call(commit,"yes"),/No change/);
-  assert.match(await call(commit,phrase,shop,caller,"other"),/No change/);
-  assert.match(await call(commit,phrase),/moved/);
+  assert.match(await call(commit,turns,shop,caller,"other"),/No change/);
+  assert.match(await call(commit,turns,shop,caller,"call",new Date(+now+120000)),/No change/);
+  assert.match(await call(commit,turns),/moved/);
   assert.equal(job.scheduled_end,"2026-12-18T16:30:00.000Z");
-  assert.match(await call(commit,phrase),/different opening/);
+  assert.match(await call(commit,turns),/different opening/);
+});
+test("no, corrections, wrong time and unrelated confirmations never move a visit",async()=>{
+  const {call,job}=fixture(),args={action:"move",slot};
+  const result=await call(args), question=result.split('"')[1];
+  for (const [q,answer] of [[question,"No"],[question,"Yes, but at four"],[question,"Yes?"],[question.replace("10 AM","9 AM"),"yes"],["Is this your phone?","yes"]]){
+    const turns=[{role:"tool",content:result},{role:"assistant",content:q},{role:"user",content:answer}];
+    assert.match(await call({...args,commit:true},turns),/No change/);
+  }
+  assert.equal(job.scheduled_start,"2026-12-17T19:00:00.000Z");
+  const spoken=question.replace("17","seventeenth").replace("18","eighteenth").replace("10 AM","ten a.m.");
+  assert.match(await call({...args,commit:true},[{role:"tool",content:result},{role:"assistant",content:spoken},{role:"user",content:"Yep, please!"}]),/moved/);
 });
 test("cancellation needs caller speech and cannot be repeated",async()=>{
   const {call,job}=fixture(),args={action:"cancel"};
