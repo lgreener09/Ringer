@@ -2,7 +2,6 @@ import { supabaseAdmin } from "@/lib/supabase/admin";
 import { sendSms, smsConfigured } from "@/lib/notify";
 import { formatLocal } from "@/lib/scheduling";
 import { getPlan } from "@/lib/plans";
-import { getTradePack } from "@/lib/trade-packs";
 
 /**
  * Texts to homeowners. These are service messages about a job the customer
@@ -72,14 +71,13 @@ function firstName(n: string | null | undefined) {
 /** The message text for each kind. Kept short: one SMS segment where possible. */
 export function textBody(c: TextCompany, kind: CustomerTextKind, job?: TextJob, firstToNumber = false): string {
   const hi = `Hi${firstName(job?.customerName)},`;
-  const trade = getTradePack(c.trade_pack).worker_title;
   const when = job?.scheduled_start ? formatLocal(job.scheduled_start, c.timezone) : "";
   const optOut = firstToNumber ? " Reply STOP to opt out." : "";
   switch (kind) {
     case "confirmation":
       return `${hi} you're booked with ${c.name} for ${when}${job?.address ? ` at ${job.address}` : ""}. To change it, just call us.${optOut}`;
     case "emergency_ack":
-      return `${hi} this is ${c.name}. Our on-call ${trade} has your details and will call you shortly.${optOut}`;
+      return `${hi} this is ${c.name}. We've recorded your emergency request. Dispatch and arrival time are unconfirmed.${optOut}`;
     case "reminder":
       return `${hi} reminder from ${c.name}: we'll see you ${when}. To change it, just call us.${optOut}`;
     case "on_the_way":

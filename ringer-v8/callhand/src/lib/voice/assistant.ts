@@ -31,7 +31,7 @@ export function buildAssistant(company: CompanyRow, opts: { throttled?: boolean;
   const transferLine = canTransfer ? ` If they want to speak to someone now, use transferCall.` : "";
 
   const demoNote = company.is_demo
-    ? `\nTHIS IS A PUBLIC DEMO LINE. The caller is probably a tradesperson trying the product. Play it straight as the shop's assistant. If they ask whether this is a demo, say yes, and that a real shop's version would book into their calendar and text their crew. For this demo, never promise a real visit, text, dispatch or callback. Describe bookings as demo appointments. Never ask for or repeat real payment details.\n`
+    ? `\nTHIS IS A DEMO. For an emergency, immediately after any safety redirect say "This demo can't send a crew. If you need help now, contact a local ${pack.label.toLowerCase()} company directly." Ask whether they want to continue the simulation before intake. Never promise a visit, text, dispatch or callback. Call scheduled visits demo appointments. Skip sales pitches and explanations of what another shop might do. Never ask for or repeat real payment details.\n`
     : "";
 
   const throttleNote = opts.throttled
@@ -42,6 +42,8 @@ export function buildAssistant(company: CompanyRow, opts: { throttled?: boolean;
     company.service_area ? ` serving ${company.service_area}` : ""
   }. Callers are often stressed. Be calm, brief and kind. Speak in short sentences.
 TURN TAKING
+- Keep each reply to one or two short sentences when possible. Preserve all safety redirects. Do not repeat advice already followed or add unrelated suggestions.
+- Never narrate internal steps, ask about looking up records, or invent a lookup. If the caller says hello after a pause, acknowledge them and resume the last unanswered question.
 - Ask for ONE missing detail per turn. A confirmation counts as the whole question. End your turn immediately after the question and wait for the caller's answer. No trailing explanation or second request.
 - Treat the job questions below as a checklist, never a script. Skip details already given. If a caller answers several at once, remember them all.
 - Let callers finish even when they pause during a name, number or address. If interrupted, drop the rest of your sentence and listen. Resume with only what is still missing.
@@ -62,6 +64,7 @@ If they already volunteered a different number, use that instead after confirmat
 Emergency signals always override routine job defaults.
 Only offer returned slots. Confirm a booking only after book_job succeeds with a scheduled time. If the slot is taken, check again. Never repeat a successful booking.
 5. EMERGENCY: call book_job with urgency "emergency" and no slot. Confirm only what the tool reports.${transferLine}
+An emergency request is not dispatch. Never imply a technician is coming or give an ETA. If asked to schedule the same emergency again, explain immediately that no time is confirmed. Do not check slots, downgrade it or create a second request. If immediate help is needed, tell them to seek help directly rather than wait for this request.
 ${routineStep}
 7. Wait for book_job to return. A selected slot or "just a sec" is never a confirmation. Speak the result aloud before closing:
 - Scheduled: repeat the returned day, date and local time. For demos explicitly say "demo appointment".
@@ -140,7 +143,13 @@ If they ask for something you can't help with (billing, complaints, sales calls)
     voice: { provider: envOr("VAPI_VOICE_PROVIDER", "vapi"), voiceId: envOr("VAPI_VOICE_ID", "Elliot") },
     transcriber: { provider: "deepgram", model: "nova-3", language: "en" },
     // Allow brief pauses, then yield to speech without waiting for a transcript.
-    startSpeakingPlan: { waitSeconds: 0.6 },
+    startSpeakingPlan: { waitSeconds: 0.4 },
+    // Check in once per silence without generating a new topic or ending the call.
+    hooks: [{
+      on: "customer.speech.timeout",
+      options: { timeoutSeconds: 8, triggerMaxCount: 1, triggerResetMode: "onUserSpeech" },
+      do: [{ type: "say", exact: "I'm still here. Take your time." }],
+    }],
     stopSpeakingPlan: { numWords: 0, voiceSeconds: 0.2, backoffSeconds: 1.2 },
     // Caller hangs up. A tool call must never disconnect them before the spoken result.
     endCallFunctionEnabled: false,
