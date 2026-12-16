@@ -90,7 +90,11 @@ export async function POST(req: Request) {
       const results = [];
       for (const tc of msg.toolCallList ?? []) {
         const args = parseArgs(tc.function.arguments);
-        results.push({ toolCallId: tc.id, result: await runTool(company, tc.function.name, args, msg) });
+        try {
+          results.push({ toolCallId: tc.id, result: await runTool(company, tc.function.name, args, msg) });
+        } catch {
+          results.push({toolCallId:tc.id,result:"Could not confirm the result. Do not claim a booking or retry blindly. Ask the caller to contact the shop."});
+        }
       }
       return NextResponse.json({ results });
     }

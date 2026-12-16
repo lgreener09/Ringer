@@ -1,3 +1,4 @@
+import { syncAfter } from "@/lib/google/sync";
 import { supabaseAdmin } from "@/lib/supabase/admin";
 import type { CompanyRow } from "@/lib/jobs";
 import { findOpenSlots, formatLocal } from "@/lib/scheduling";
@@ -163,5 +164,6 @@ export async function manageVisit(company: CompanyRow, args: Args, caller: strin
     .eq("scheduled_start", job.scheduled_start).eq("scheduled_end", job.scheduled_end)
     .eq("urgency", job.urgency).eq("source", "call").select("id").maybeSingle();
   if (changed.error || !changed.data) return "Could not confirm a change. Look up the visit again.";
+  syncAfter(company.id, job.id);
   return target ? `Demo appointment moved to ${formatLocal(target, company.timezone)}.` : "Demo appointment cancelled.";
 }

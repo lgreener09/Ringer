@@ -1,3 +1,4 @@
+import { syncAfter } from "@/lib/google/sync";
 import { normalizedName, phoneKey, phoneVariants } from "@/lib/voice/identity";
 import { supabaseAdmin } from "@/lib/supabase/admin";
 import { getTradePack, getJobType, type Urgency } from "@/lib/trade-packs";
@@ -144,6 +145,7 @@ export async function createJobFromIntake(company: CompanyRow, intake: Intake) {
     .single();
   if (error) throw error;
 
+  syncAfter(company.id, job.id);
   const result = { jobId: job.id as string, jobTypeLabel: jobType.label, start: start?.toISOString() ?? null };
   // Keep simulated calls in the dashboard without paging a real crew or owner.
   if (company.is_demo && intake.source === "call") return result;

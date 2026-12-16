@@ -1,3 +1,5 @@
+import { isSlotFree } from "@/lib/scheduling";
+import { syncAfter } from "@/lib/google/sync";
 "use server";
 
 import { revalidatePath } from "next/cache";
@@ -23,6 +25,13 @@ function str(fd: FormData, k: string): string {
 
 // ---------- Jobs ----------
 
+async function requireOpening(companyId:string, slot:string, duration:number, back:string, jobId?:string) {
+  let free = false;
+  try { free = await isSlotFree(companyId,slot,duration,jobId); }
+  catch { redirect(back + "?error=Calendar unavailable. Try again later."); }
+  if (!free) redirect(back + "?error=Time unavailable. Choose another opening.");
+}
+
 export async function setJobStatus(fd: FormData) {
   const ctx = await getCtx();
   const id = str(fd, "id");
@@ -34,10 +43,20 @@ export async function setJobStatus(fd: FormData) {
     redirect(back + "?error=Refresh the job and choose a status again.");
   }
   const supabase = await supabaseServer();
+  if (status === "scheduled" || status === "dispatched") {
+    const {data:existing} = await supabase.from("jobs").select("scheduled_start,scheduled_end")
+      .eq("company_id",ctx.company.id).eq("id",id).maybeSingle();
+    if (!existing) redirect(back+"?error=Job unavailable");
+    if (existing.scheduled_start && (previous === "done" || previous === "cancelled")) {
+      await requireOpening(ctx.company.id, existing.scheduled_start,
+        (Date.parse(existing.scheduled_end)-Date.parse(existing.scheduled_start))/60000,back,id);
+    }
+  }
   const { data, error } = await supabase.from("jobs").update({ status })
     .eq("company_id", ctx.company.id).eq("id", id).eq("status", previous).select("status").maybeSingle();
   if (error) redirect(back + "?error=Could not update job status. Refresh and try again.");
   if (!data || data.status !== status) redirect(back + "?error=Job changed or unavailable. Check the current status.");
+  syncAfter(ctx.company.id,id);
   let submitted = false;
   if (!ctx.company.is_demo && (status === "dispatched" || status === "done")) {
     try {
@@ -134,29 +153,23 @@ export async function rescheduleJob(fd: FormData) {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || !/^\d{2}:\d{2}$/.test(time)) redirect(`${back}?error=Pick a date and time`);
 
   const supabase = await supabaseServer();
-  const { data: job } = await supabase.from("jobs").select("job_type, status").eq("id", id).maybeSingle();
+  const { data: job } = await supabase.from("jobs").select("job_type, status").eq("company_id",ctx.company.id).eq("id", id).maybeSingle();
   if (!job) redirect("/dashboard/jobs");
   const duration = getJobType(getTradePack(ctx.company.trade_pack), job.job_type).duration_minutes;
   const start = fromZonedTime(`${date}T${time}:00`, ctx.company.timezone);
   if (start <= new Date()) redirect(`${back}?error=That time is in the past`);
-  // Overlap check that ignores this job itself (it may already sit near that slot).
-  const { count } = await supabaseAdmin()
-    .from("jobs")
-    .select("id", { count: "exact", head: true })
-    .eq("company_id", ctx.company.id)
-    .neq("id", id)
-    .in("status", ["scheduled", "dispatched"])
-    .lt("scheduled_start", new Date(start.getTime() + duration * 60_000).toISOString())
-    .gt("scheduled_end", start.toISOString());
-  if ((count ?? 0) > 0) redirect(`${back}?error=That time overlaps another job`);
-  await supabase
+  if (["done","cancelled"].includes(job.status)) redirect(back+"?error=Reopen the job before rescheduling");
+  await requireOpening(ctx.company.id,start.toISOString(),duration,back,id);
+  const saved = await supabase
     .from("jobs")
     .update({
       scheduled_start: start.toISOString(),
       scheduled_end: new Date(start.getTime() + duration * 60_000).toISOString(),
       status: job.status === "new" ? "scheduled" : job.status,
     })
-    .eq("id", id);
+    .eq("company_id",ctx.company.id).eq("status",job.status).eq("id",id).select("id").maybeSingle();
+  if (saved.error || !saved.data) redirect(back+"?error=Job changed or time unavailable");
+  syncAfter(ctx.company.id,id);
   const j = await jobForText(id);
   if (j) await sendCustomerText(ctx.company, "confirmation", j);
   revalidatePath("/dashboard", "layout");
@@ -177,6 +190,8 @@ export async function createManualJob(fd: FormData) {
   const time = str(fd, "time");
   const slot = date && time ? fromZonedTime(`${date}T${time}:00`, ctx.company.timezone).toISOString() : null;
 
+  if (slot) await requireOpening(ctx.company.id,slot,
+    getJobType(getTradePack(ctx.company.trade_pack),str(fd,"job_type")).duration_minutes,"/dashboard/jobs/new");
   const { jobId } = await createJobFromIntake(ctx.company as unknown as CompanyRow, {
     source: "manual",
     customerName: name || null,
@@ -188,7 +203,7 @@ export async function createManualJob(fd: FormData) {
     summary,
     slotStart: slot,
     workerId: str(fd, "worker_id") || null,
-  });
+  }).catch(() => redirect("/dashboard/jobs?error=Could not confirm the save. Check Jobs before retrying."));
   revalidatePath("/dashboard", "layout");
   redirect(`/dashboard/jobs/${jobId}?saved=1`);
 }

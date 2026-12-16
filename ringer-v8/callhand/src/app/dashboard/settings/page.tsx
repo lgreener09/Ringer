@@ -1,3 +1,4 @@
+import { GoogleCalendar } from "./google-calendar";
 import { getCtx } from "@/lib/dashboard/data";
 import { inboundAddress } from "@/lib/email";
 import { getTradePack } from "@/lib/trade-packs";
@@ -16,7 +17,7 @@ const DAYS = [
   ["sun", "Sunday"],
 ] as const;
 
-export default async function Settings({ searchParams }: { searchParams: Promise<{ saved?: string; error?: string; demo?: string; welcome?: string }> }) {
+export default async function Settings({ searchParams }: { searchParams: Promise<{ saved?: string; error?: string; demo?: string; welcome?: string; calendar?: string }> }) {
   const sp = await searchParams;
   const { company: c, preview } = await getCtx();
   let address = "";
@@ -31,6 +32,7 @@ export default async function Settings({ searchParams }: { searchParams: Promise
       <PageHead title="Settings" sub="How your line answers, when it books, and where texts go." />
       {sp.welcome && <div className="alert-box info">You&apos;re set up. Add your hours and crew, then connect your phone and email below.</div>}
       <Notice sp={sp} />
+      <GoogleCalendar companyId={c.id} preview={preview} result={sp.calendar} />
 
       <section id="phone" className="card stack">
         <h2>Your phone line</h2>

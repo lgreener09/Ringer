@@ -112,7 +112,12 @@ export async function POST(req: Request) {
     .order("created_at");
 
   const pack = getTradePack(company.trade_pack);
-  const freshSlots = await findOpenSlots(company, 90);
+  async function review() {
+    await db.from("email_threads").update({status:"needs_human"}).eq("company_id",company.id).eq("id",thread!.id);
+    return NextResponse.json({ok:true,escalated:true});
+  }
+  const freshSlots = await findOpenSlots(company, 90).catch(() => null);
+
   const offeredSlots = (thread.offered_slots ?? []) as Slot[];
 
   let decision;
@@ -124,7 +129,7 @@ export async function POST(req: Request) {
       signOffName: company.reply_from_name ?? company.name,
       thread: (history ?? []) as { direction: "inbound" | "outbound"; body: string }[],
       offeredSlots,
-      freshSlots,
+      freshSlots: freshSlots ?? [],
       profile: profileToPrompt(company),
     });
   } catch (err) {
@@ -134,6 +139,7 @@ export async function POST(req: Request) {
     return NextResponse.json({ ok: true, escalated: true });
   }
 
+  if (!freshSlots && decision.urgency !== "emergency") return review();
   if (decision.action === "escalate") {
     await db.from("email_threads").update({ status: "needs_human", updated_at: new Date().toISOString() }).eq("id", thread.id);
     await sendOwnerSummary(company.owner_phone, `Email from ${fromEmail} needs you: ${decision.summary}`);
@@ -144,9 +150,9 @@ export async function POST(req: Request) {
   if (decision.action === "book") {
     const jobType = getJobType(pack, decision.job_type);
     // Re-check the chosen slot is still free before booking (someone may have called in meanwhile).
-    let slotStart = decision.chosen_slot_start;
-    if (slotStart && !(await isSlotFree(company.id, slotStart, jobType.duration_minutes))) {
-      slotStart = null;
+    let slotStart = decision.urgency === "emergency" ? null : decision.chosen_slot_start;
+    if (slotStart && !(await isSlotFree(company.id, slotStart, jobType.duration_minutes).catch(() => false))) {
+      return review();
     }
     if (slotStart || decision.urgency === "emergency") {
       const created = await createJobFromIntake(company, {
@@ -160,7 +166,8 @@ export async function POST(req: Request) {
         summary: decision.summary,
         slotStart,
         interimAdvice: decision.interim_advice,
-      });
+      }).catch(() => null);
+      if (!created) return review();
       jobId = created.jobId;
     }
   }

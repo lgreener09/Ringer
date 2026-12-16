@@ -36,7 +36,7 @@ function fixture() {
       then(resolve){resolve({data})}
     };
   }};
-  const deps = {...identity, shopCalendar, supabaseAdmin:()=>db, getPlan:()=>({features:{booking:true}}),
+  const deps = {syncAfter:()=>{}, ...identity, shopCalendar, supabaseAdmin:()=>db, getPlan:()=>({features:{booking:true}}),
     getTradePack:()=>({}),getJobType:()=>({label:"Drain"}),formatLocal:t=>t,
     findOpenSlots:async()=>[{start:slot,label:"Friday 10 AM"}]};
   const {manageVisit}=load("voice/returning",deps,"manageVisit");

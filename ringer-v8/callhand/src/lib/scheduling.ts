@@ -1,3 +1,4 @@
+import { calendarBusy } from "@/lib/google/busy";
 import { shopCalendar } from "@/lib/voice/calendar";
 import { addDays, addMinutes } from "date-fns";
 import { fromZonedTime, formatInTimeZone } from "date-fns-tz";
@@ -43,11 +44,12 @@ export async function findOpenSlots(
     .gte("scheduled_end", now.toISOString())
     .lte("scheduled_start", horizon.toISOString());
 
-  if (error && opts.excludeJobId) throw error;
+  if (error) throw error;
   const busy = (jobs ?? [])
     .filter((j) => (!opts.excludeJobId || j.id !== opts.excludeJobId) && j.scheduled_start && j.scheduled_end)
     .map((j) => [new Date(j.scheduled_start as string), new Date(j.scheduled_end as string)] as const);
 
+  busy.push(...await calendarBusy(company.id, now, horizon, opts.excludeJobId));
   const slots: Slot[] = [];
   const earliest = addMinutes(now, 60); // at least an hour's notice
 
@@ -81,17 +83,21 @@ export async function findOpenSlots(
 }
 
 /** True if no scheduled/dispatched job overlaps [start, start + duration). */
-export async function isSlotFree(companyId: string, startIso: string, durationMinutes: number): Promise<boolean> {
+export async function isSlotFree(companyId: string, startIso: string, durationMinutes: number, excludeJobId?: string): Promise<boolean> {
   const start = new Date(startIso);
   const end = addMinutes(start, durationMinutes);
-  const { count } = await supabaseAdmin()
+  let query = supabaseAdmin()
     .from("jobs")
     .select("id", { count: "exact", head: true })
     .eq("company_id", companyId)
     .in("status", ["scheduled", "dispatched"])
     .lt("scheduled_start", end.toISOString())
     .gt("scheduled_end", start.toISOString());
-  return (count ?? 0) === 0 && start > new Date();
+  if (excludeJobId) query = query.neq("id", excludeJobId);
+  const {count,error} = await query;
+  if (error) throw error;
+  if (count !== 0 || start <= new Date()) return false;
+  return !(await calendarBusy(companyId, start, end, excludeJobId)).some(([a,b]) => +start < b && +end > a);
 }
 
 export function formatLocal(iso: string, tz: string): string {
