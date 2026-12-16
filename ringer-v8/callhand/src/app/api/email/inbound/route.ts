@@ -150,7 +150,7 @@ export async function POST(req: Request) {
   if (decision.action === "book") {
     const jobType = getJobType(pack, decision.job_type);
     // Re-check the chosen slot is still free before booking (someone may have called in meanwhile).
-    let slotStart = decision.urgency === "emergency" ? null : decision.chosen_slot_start;
+    const slotStart = decision.urgency === "emergency" ? null : decision.chosen_slot_start;
     if (slotStart && !(await isSlotFree(company.id, slotStart, jobType.duration_minutes).catch(() => false))) {
       return review();
     }
@@ -201,7 +201,7 @@ export async function POST(req: Request) {
     .update({
       status: jobId ? "booked" : "open",
       job_id: jobId,
-      offered_slots: jobId ? [] : freshSlots,
+      offered_slots: jobId ? [] : (freshSlots ?? []),
       updated_at: new Date().toISOString(),
     })
     .eq("id", thread.id);
