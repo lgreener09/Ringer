@@ -25,7 +25,7 @@ const DAY_KEYS = ["sun", "mon", "tue", "wed", "thu", "fri", "sat"] as const;
 export async function findOpenSlots(
   company: CompanyHours,
   durationMinutes: number,
-  opts: { days?: number; max?: number; stepMinutes?: number; now?: Date; firstDay?: number; period?: string } = {},
+  opts: { days?: number; max?: number; stepMinutes?: number; now?: Date; excludeJobId?: string; firstDay?: number; period?: string } = {},
 ): Promise<Slot[]> {
   const days = opts.days ?? 5;
   const max = opts.max ?? 3;
@@ -35,16 +35,17 @@ export async function findOpenSlots(
 
   const calendar = shopCalendar(tz, now);
   const horizon = addDays(now, days + 1);
-  const { data: jobs } = await supabaseAdmin()
+  const { data: jobs, error } = await supabaseAdmin()
     .from("jobs")
-    .select("scheduled_start, scheduled_end")
+    .select("id, scheduled_start, scheduled_end")
     .eq("company_id", company.id)
     .in("status", ["scheduled", "dispatched"])
     .gte("scheduled_end", now.toISOString())
     .lte("scheduled_start", horizon.toISOString());
 
+  if (error) throw error;
   const busy = (jobs ?? [])
-    .filter((j) => j.scheduled_start && j.scheduled_end)
+    .filter((j) => (!opts.excludeJobId || j.id !== opts.excludeJobId) && j.scheduled_start && j.scheduled_end)
     .map((j) => [new Date(j.scheduled_start as string), new Date(j.scheduled_end as string)] as const);
 
   const slots: Slot[] = [];
@@ -64,6 +65,7 @@ export async function findOpenSlots(
       const end = addMinutes(start, durationMinutes);
       if (opts.period === "morning" && start >= noon) break;
       if (opts.period === "afternoon" && start < noon) continue;
+      if (opts.excludeJobId && jobs?.some(j => j.id === opts.excludeJobId && new Date(j.scheduled_start).getTime() === +start)) continue;
       if (start < earliest) continue;
       if (busy.some(([bs, be]) => start < be && end > bs)) continue;
       slots.push({

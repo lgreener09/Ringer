@@ -1,3 +1,4 @@
+import { bookingCode, phoneKey } from "@/lib/voice/identity";
 import { CrewMessage } from "./crew-message";
 import { StatusButton } from "./status-button";
 import Link from "next/link";
@@ -32,6 +33,9 @@ export default async function JobDetail({
   const { job, calls, threads, texts } = found;
   const workers = (await listWorkers(ctx)).filter((w) => w.active || w.id === job.worker?.id);
   const tz = ctx.company.timezone;
+  const reference = ctx.company.is_demo && !ctx.preview && job.source === "call" &&
+    process.env.VAPI_SERVER_SECRET && job.customer?.phone && phoneKey(job.customer.phone)
+    ? bookingCode(ctx.company.id, job.id, job.customer.phone) : null;
   const jobType = getJobType(getTradePack(ctx.company.trade_pack), job.job_type);
   const canText = !ctx.preview && smsConfigured();
   const closed = job.status === "done" || job.status === "cancelled";
@@ -121,6 +125,12 @@ export default async function JobDetail({
               </dd>
               <dt>Came in by</dt>
               <dd>{sourceLabel(job.source)}, {ago(job.created_at)}</dd>
+              {reference && (
+                <><dt>Demo booking code</dt>
+                  <dd><strong>{reference.slice(0, 4)} {reference.slice(4)}</strong>
+                    <div className="muted small">Use the booking name and call from the saved number. Keep this code private.</div>
+                  </dd></>
+              )}
             </dl>
           </section>
 

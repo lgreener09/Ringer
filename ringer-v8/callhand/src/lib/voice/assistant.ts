@@ -1,3 +1,4 @@
+import { returningInstructions, returningTool } from "./returning";
 import { shopCalendar } from "@/lib/voice/calendar";
 import { envOr } from "@/lib/env";
 import { packToPrompt, getTradePack } from "@/lib/trade-packs";
@@ -58,6 +59,8 @@ ${packToPrompt(pack)}
 
 ${profileToPrompt(company)}
 
+${company.is_demo && caller && canBook ? returningInstructions : "Refer existing booking changes to the shop. Do not create a duplicate booking."}
+
 CALL FLOW
 1. Find out what's wrong. Listen first.
 2. If a SAFETY REDIRECT applies, say it immediately and clearly before anything else.
@@ -83,6 +86,7 @@ If they ask for something you can't help with (billing, complaints, sales calls)
 
   const tools: unknown[] = [];
 
+  if (canBook && company.is_demo && caller) tools.push(returningTool);
   if (canBook) {
     tools.push({
       type: "function",

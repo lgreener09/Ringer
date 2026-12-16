@@ -1,3 +1,5 @@
+import { manageVisit, type Speech } from "@/lib/voice/returning";
+import { bookingCode, phoneKey } from "@/lib/voice/identity";
 import { formatInTimeZone } from "date-fns-tz";
 import { shopCalendar } from "@/lib/voice/calendar";
 import { NextResponse } from "next/server";
@@ -28,7 +30,7 @@ type VapiMessage = {
   customer?: { number?: string };
   toolCallList?: { id: string; function: { name: string; arguments: unknown } }[];
   analysis?: { summary?: string };
-  artifact?: { transcript?: string; recordingUrl?: string };
+  artifact?: { messages?: Speech[]; messagesOpenAIFormatted?: Speech[]; transcript?: string; recordingUrl?: string };
   transcript?: string;
   recordingUrl?: string;
   summary?: string;
@@ -135,6 +137,15 @@ export async function POST(req: Request) {
 async function runTool(company: CompanyRow, name: string, args: Record<string, string>, msg: VapiMessage) {
   const pack = getTradePack(company.trade_pack);
 
+  if (name === "manage_visit") {
+    try {
+      return await manageVisit(company, args, msg.call?.customer?.number ?? msg.customer?.number,
+        msg.call?.id, msg.artifact?.messages ?? msg.artifact?.messagesOpenAIFormatted);
+    } catch {
+      return "Unable to verify the result. Do not claim success. Ask the shop for assistance.";
+    }
+  }
+
   if (name === "check_availability") {
     const jobType = getJobType(pack, args.job_type);
     const now = new Date();
@@ -204,7 +215,10 @@ async function runTool(company: CompanyRow, name: string, args: Record<string, s
     if (start) {
       const label = formatLocal(start, company.timezone);
       const appointment = company.is_demo ? "demo appointment" : jobTypeLabel;
-      return `Booked. Say aloud: "Your ${appointment} is booked for ${label}."`;
+      const reference = company.is_demo && customerPhone && phoneKey(customerPhone) === phoneKey(callerNumber)
+        ? ` Give the caller this private booking code once, digit by digit, to keep for return calls: ${bookingCode(company.id, jobId, customerPhone).split("").join(" ")}.`
+        : "";
+      return `Booked. Say aloud: "Your ${appointment} is booked for ${label}."${reference}`;
     }
     const result = company.is_demo
       ? "Demo request recorded. No appointment or real dispatch. Do not promise a callback."
