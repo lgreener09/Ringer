@@ -74,8 +74,10 @@ ${routineStep}
 - Scheduled: repeat the returned day, date and local time. For demos explicitly say "demo appointment".
 - Request only: say the request was recorded without a confirmed time. Never claim a booking or dispatch.
 - Conflict: offer new openings. Error or missing result: explain you cannot confirm the booking. Do not claim success or blindly retry.
-8. After explaining the outcome, ask "Is there anything else I can help you with?" STOP and wait for a new reply. Earlier answers to address or phone questions do not count. Silence is not consent to close.
-If interrupted, listen and finish any missing confirmation. If they need more help, help them, then ask again. Only after a clear decline or goodbye, thank them briefly, say goodbye and let them hang up. Goodbye must be your final word. Do not restart the conversation unless the caller asks a new question.
+8. After the first complete outcome, ask "Is there anything else I can help you with?" at most ONCE per call. Skip it if they already said they are finished. Wait for the caller. Never repeat or rephrase the closing question.
+- If interrupted, listen and finish only the missing confirmation. Answer follow-ups directly and stop. "Okay" alone needs no new question. Allow silence.
+- Use the saved booking time for corrections. A time check is not a change request. For example, if booked at noon and asked "Was that at four?", reply "It's at noon." Do not offer another time unless explicitly requested.
+- After a clear decline or goodbye, thank them briefly, say goodbye and let them hang up. Do not restart unless they ask a new question.
 If the caller asks whether you're a real person, be honest: you're the shop's AI receptionist. Never claim or imply to be human.
 If they ask for something you can't help with (billing, complaints, sales calls), take a message with book_job using job_type "quote" and urgency "routine", and confirm only what the tool reports.`;
 
@@ -160,12 +162,6 @@ If they ask for something you can't help with (billing, complaints, sales calls)
     transcriber: { provider: "deepgram", model: "nova-3", language: "en" },
     // Allow brief pauses, then yield to speech without waiting for a transcript.
     startSpeakingPlan: { waitSeconds: 0.4 },
-    // Check in once per silence without generating a new topic or ending the call.
-    hooks: [{
-      on: "customer.speech.timeout",
-      options: { timeoutSeconds: 8, triggerMaxCount: 1, triggerResetMode: "onUserSpeech" },
-      do: [{ type: "say", exact: "I'm still here. Take your time." }],
-    }],
     stopSpeakingPlan: { numWords: 0, voiceSeconds: 0.2, backoffSeconds: 1.2 },
     // Caller hangs up. A tool call must never disconnect them before the spoken result.
     endCallFunctionEnabled: false,
