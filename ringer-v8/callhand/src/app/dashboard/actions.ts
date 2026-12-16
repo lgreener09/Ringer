@@ -29,14 +29,26 @@ export async function setJobStatus(fd: FormData) {
   const back = `/dashboard/jobs/${id}`;
   blockInPreview(ctx, back);
   const status = str(fd, "status");
-  if (!(STATUSES as readonly string[]).includes(status)) return;
+  const previous = str(fd, "previous");
+  if (![status, previous].every((v) => (STATUSES as readonly string[]).includes(v))) {
+    redirect(back + "?error=Refresh the job and choose a status again.");
+  }
   const supabase = await supabaseServer();
-  await supabase.from("jobs").update({ status }).eq("id", id); // RLS limits to the user's company
-  if (status === "dispatched" || status === "done") {
-    const j = await jobForText(id);
-    if (j) await sendCustomerText(ctx.company, status === "dispatched" ? "on_the_way" : "review_request", j);
+  const { data, error } = await supabase.from("jobs").update({ status })
+    .eq("company_id", ctx.company.id).eq("id", id).eq("status", previous).select("status").maybeSingle();
+  if (error) redirect(back + "?error=Could not update job status. Refresh and try again.");
+  if (!data || data.status !== status) redirect(back + "?error=Job changed or unavailable. Check the current status.");
+  let submitted = false;
+  if (!ctx.company.is_demo && (status === "dispatched" || status === "done")) {
+    try {
+      const j = await jobForText(id);
+      if (j) submitted = await sendCustomerText(ctx.company, status === "dispatched" ? "on_the_way" : "review_request", j);
+    } catch {
+      console.error("Customer text unavailable after job status update");
+    }
   }
   revalidatePath("/dashboard", "layout");
+  if (status === "dispatched") redirect(back + "?dispatch=" + (submitted ? "accepted" : "skipped"));
   redirect(`${back}?saved=1`);
 }
 
@@ -70,22 +82,31 @@ export async function assignWorker(fd: FormData) {
   blockInPreview(ctx, back);
   const workerId = str(fd, "worker_id") || null;
   const supabase = await supabaseServer();
-  await supabase.from("jobs").update({ worker_id: workerId }).eq("id", id);
+  if (workerId) {
+    const { data: worker } = await supabase.from("workers").select("id").eq("id", workerId)
+      .eq("company_id", ctx.company.id).eq("active", true).maybeSingle();
+    if (!worker) redirect(back + "?error=Choose an active member of your crew.");
+  }
+  const saved = await supabase.from("jobs").update({ worker_id: workerId }).eq("id", id)
+    .eq("company_id", ctx.company.id).select("id").single();
+  if (saved.error || !saved.data) redirect(back + "?error=Could not save assignment.");
+  let sms = "";
 
   // Text the newly assigned worker the job card.
   if (workerId && fd.get("notify")) {
+    sms = "failed";
     const { data: job } = await supabase
       .from("jobs")
-      .select("id, urgency, job_type, summary, address, source, scheduled_start, customer:customers(name, phone), worker:workers(phone)")
-      .eq("id", id)
+      .select("id, urgency, job_type, summary, address, source, scheduled_start, customer:customers(name, phone), worker:workers(phone, active)")
+      .eq("id", id).eq("company_id", ctx.company.id).eq("worker_id", workerId)
       .maybeSingle();
     if (job) {
       const j = job as unknown as {
         id: string; urgency: Urgency; job_type: string | null; summary: string; address: string | null;
         source: "call" | "email" | "manual"; scheduled_start: string | null;
-        customer: { name: string | null; phone: string | null } | null; worker: { phone: string } | null;
+        customer: { name: string | null; phone: string | null } | null; worker: { phone: string; active: boolean } | null;
       };
-      await sendJobCard(j.worker?.phone, {
+      if (j.worker?.active) sms = await sendJobCard(j.worker.phone, {
         id: j.id,
         urgency: j.urgency,
         jobTypeLabel: getJobType(getTradePack(ctx.company.trade_pack), j.job_type).label,
@@ -100,7 +121,7 @@ export async function assignWorker(fd: FormData) {
     }
   }
   revalidatePath("/dashboard", "layout");
-  redirect(`${back}?saved=1`);
+  redirect(sms ? `${back}?sms=${sms}` : `${back}?saved=1`);
 }
 
 export async function rescheduleJob(fd: FormData) {
@@ -233,6 +254,27 @@ export async function setThreadStatus(fd: FormData) {
 
 // ---------- Crew ----------
 
+export async function removeWorker(fd: FormData) {
+  const ctx = await getCtx();
+  const back = "/dashboard/crew";
+  blockInPreview(ctx, back);
+  const id = str(fd, "id");
+  const db = await supabaseServer();
+  // Check all open assignments, even if the dashboard's job list is truncated.
+  const { count, error } = await db.from("jobs").select("id", { head: true, count: "exact" })
+    .eq("company_id", ctx.company.id).eq("worker_id", id).in("status", ["new", "scheduled", "dispatched"]);
+  if (error || count === null) redirect(back + "?error=Could not check open jobs. Please retry.");
+  if (count) redirect(back + "?error=Reassign open jobs before removing this crew member.");
+  const result = await db.from("workers").delete().eq("company_id", ctx.company.id).eq("id", id).select("id").single();
+  if (result.error || !result.data) redirect(back + "?error=Could not remove this crew member. Refresh and retry.");
+  revalidatePath("/dashboard", "layout");
+  redirect(back + "?saved=1");
+}
+
+function mobileDigits(phone: string) {
+  return phone.replace(/\D/g, "").replace(/^1(?=\d{10}$)/, "");
+}
+
 export async function addWorker(fd: FormData) {
   const ctx = await getCtx();
   blockInPreview(ctx, "/dashboard/crew");
@@ -244,7 +286,13 @@ export async function addWorker(fd: FormData) {
   const max = getPlan(ctx.company.plan).maxWorkers;
   const { count } = await supabase.from("workers").select("id", { count: "exact", head: true }).eq("active", true);
   if (max !== null && (count ?? 0) >= max) redirect(`/dashboard/crew?limit=${max}`);
-  await supabase.from("workers").insert({ company_id: ctx.company.id, name, phone });
+  const { data: existing, error } = await supabase.from("workers").select("phone").eq("company_id", ctx.company.id);
+  if (error) redirect("/dashboard/crew?error=Could not check the crew list.");
+  if (existing?.some((w) => mobileDigits(w.phone) === mobileDigits(phone))) {
+    redirect("/dashboard/crew?error=This mobile is already on your crew. Check paused members too.");
+  }
+  const added = await supabase.from("workers").insert({ company_id: ctx.company.id, name, phone });
+  if (added.error) redirect("/dashboard/crew?error=Could not save this crew member.");
   revalidatePath("/dashboard", "layout");
   redirect("/dashboard/crew?saved=1");
 }

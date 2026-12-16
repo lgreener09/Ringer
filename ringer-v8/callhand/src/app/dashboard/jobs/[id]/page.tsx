@@ -1,9 +1,11 @@
+import { CrewMessage } from "./crew-message";
+import { StatusButton } from "./status-button";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { formatInTimeZone } from "date-fns-tz";
 import { getCtx, getJob, listWorkers } from "@/lib/dashboard/data";
 import { getTradePack, getJobType } from "@/lib/trade-packs";
-import { mapsLink } from "@/lib/notify";
+import { mapsLink, jobCardText, smsConfigured } from "@/lib/notify";
 import { assignWorker, rescheduleJob, setJobStatus } from "../../actions";
 import { Icon, Notice, StatusBadge, UrgencyBadge, fmtDuration, fmtPhone, fmtWhen, ago, sourceLabel } from "../../ui";
 
@@ -21,7 +23,7 @@ export default async function JobDetail({
   searchParams,
 }: {
   params: Promise<{ id: string }>;
-  searchParams: Promise<{ saved?: string; error?: string; demo?: string }>;
+  searchParams: Promise<{ saved?: string; sms?: string; dispatch?: string; error?: string; demo?: string }>;
 }) {
   const [{ id }, sp] = await Promise.all([params, searchParams]);
   const ctx = await getCtx();
@@ -31,6 +33,7 @@ export default async function JobDetail({
   const workers = (await listWorkers(ctx)).filter((w) => w.active || w.id === job.worker?.id);
   const tz = ctx.company.timezone;
   const jobType = getJobType(getTradePack(ctx.company.trade_pack), job.job_type);
+  const canText = !ctx.preview && smsConfigured();
   const closed = job.status === "done" || job.status === "cancelled";
 
   return (
@@ -45,24 +48,37 @@ export default async function JobDetail({
             <UrgencyBadge u={job.urgency} />
             <StatusBadge s={job.status} />
           </div>
-          {!closed && (
-            <form action={setJobStatus} className="row">
-              <input type="hidden" name="id" value={job.id} />
-              {job.status !== "dispatched" && <button className="btn" name="status" value="dispatched">Mark on the way</button>}
-              <button className="btn secondary" name="status" value="done">Mark done</button>
-              <button className="btn danger" name="status" value="cancelled">Cancel job</button>
-            </form>
-          )}
-          {closed && (
-            <form action={setJobStatus}>
-              <input type="hidden" name="id" value={job.id} />
-              <button className="btn secondary" name="status" value={job.scheduled_start ? "scheduled" : "new"}>Reopen job</button>
-            </form>
-          )}
+          <div className="row">
+            {(closed
+              ? [[job.scheduled_start ? "scheduled" : "new", "Reopen job", "secondary"]]
+              : [
+                  ...(job.status === "dispatched" ? [] : [["dispatched", "Mark on the way", ""]]),
+                  ["done", "Mark done", "secondary"],
+                  ["cancelled", "Cancel job", "danger"],
+                ]
+            ).map(([status, label, tone]) => (
+              <form key={status} action={setJobStatus}>
+                <input type="hidden" name="id" value={job.id} />
+                <input type="hidden" name="status" value={status} />
+                <input type="hidden" name="previous" value={job.status} />
+                <StatusButton label={label} tone={tone} />
+              </form>
+            ))}
+          </div>
         </div>
       </div>
 
       <Notice sp={sp} />
+      {sp.dispatch && job.status === "dispatched" && (
+        <div className="alert-box info" role="status">
+          Marked on the way. {ctx.company.is_demo ? "Demo mode skips customer texts." :
+            sp.dispatch === "accepted" ? "Twilio accepted the customer text. Delivery is unconfirmed." :
+            "No new customer text confirmed. Check messaging settings and Twilio."}
+        </div>
+      )}
+      {sp.sms === "accepted" && <div className="alert-box ok" role="status">Assignment saved. Twilio accepted the text. Delivery is unconfirmed.</div>}
+      {sp.sms === "failed" && <div className="alert-box err" role="alert">Assignment saved. Could not confirm the text. Check Twilio before retrying.</div>}
+      {sp.sms === "unconfigured" && <div className="alert-box info">Assignment saved. Texting is not configured.</div>}
 
       <div className="grid-3">
         <div className="stack-lg">
@@ -166,19 +182,17 @@ export default async function JobDetail({
             <h2>Crew</h2>
             <form action={assignWorker} className="stack">
               <input type="hidden" name="id" value={job.id} />
-              <div>
-                <label htmlFor="worker">Assigned to</label>
-                <select id="worker" name="worker_id" defaultValue={job.worker?.id ?? ""}>
-                  <option value="">Unassigned</option>
-                  {workers.map((w) => (
-                    <option key={w.id} value={w.id}>{w.name}</option>
-                  ))}
-                </select>
-              </div>
-              <label className="row" style={{ fontWeight: 500 }}>
-                <input type="checkbox" name="notify" defaultChecked /> Text them the job details
-              </label>
-              <button className="btn secondary" type="submit">Save</button>
+              <CrewMessage
+                key={job.worker?.id ?? "unassigned"}
+                recipients={workers.map(w => ({ id: w.id, name: w.name, active: w.active, phone: fmtPhone(w.phone) }))}
+                assigned={job.worker?.id ?? ""}
+                canText={canText}
+                message={jobCardText({
+                  id: job.id, urgency: job.urgency, jobTypeLabel: jobType.label, summary: job.summary,
+                  customerName: job.customer?.name ?? null, customerPhone: job.customer?.phone ?? null,
+                  address: job.address, scheduledStart: job.scheduled_start, timezone: tz, source: job.source,
+                })}
+              />
             </form>
             {workers.length === 0 && <p className="muted" style={{ margin: 0 }}>No crew yet. <Link href="/dashboard/crew">Add your crew</Link>.</p>}
           </section>

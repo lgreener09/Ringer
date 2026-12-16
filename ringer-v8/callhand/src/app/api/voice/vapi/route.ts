@@ -136,6 +136,7 @@ async function runTool(company: CompanyRow, name: string, args: Record<string, s
   if (name === "check_availability") {
     const jobType = getJobType(pack, args.job_type);
     const slots = await findOpenSlots(company, jobType.duration_minutes);
+    if (!slots.length && company.is_demo) return "No demo times available. Do not promise a callback.";
     if (!slots.length) return "No open times in the next few days. Offer to have the owner call back to fit them in.";
     return `Open times (say the label, keep the ISO for booking): ${slots.map((s) => `${s.label} = ${s.start}`).join("; ")}`;
   }
@@ -168,10 +169,13 @@ async function runTool(company: CompanyRow, name: string, args: Record<string, s
           { onConflict: "vapi_call_id" },
         );
     }
-    if (start) return `Booked ${jobTypeLabel}. Confirm the time with the caller and that the crew has the details.`;
-    return args.urgency === "emergency"
-      ? `Job created and the on-call technician has been texted. Tell the caller they'll get a call back shortly.`
-      : `Job logged and the office has been texted. Tell the caller they'll get a call back to set a time.`;
+    if (company.is_demo) {
+      return start
+        ? "Booked a demo appointment. Confirm the selected time as a demo only."
+        : "Demo request recorded. No appointment or real dispatch. Do not promise a callback.";
+    }
+    if (start) return `Booked ${jobTypeLabel}. Confirm the selected time with the caller.`;
+    return "Request recorded without an appointment. Do not claim anyone received a notification.";
   }
 
   await sendOwnerSummary(company.owner_phone, `Unknown tool requested on a call: ${name}`);

@@ -1,5 +1,5 @@
 import { supabaseAdmin } from "@/lib/supabase/admin";
-import { sendSms } from "@/lib/notify";
+import { sendSms, smsConfigured } from "@/lib/notify";
 import { formatLocal } from "@/lib/scheduling";
 import { getPlan } from "@/lib/plans";
 import { getTradePack } from "@/lib/trade-packs";
@@ -96,7 +96,7 @@ export function textBody(c: TextCompany, kind: CustomerTextKind, job?: TextJob, 
  * been sent already. Returns true if a text went out.
  */
 export async function sendCustomerText(c: TextCompany, kind: CustomerTextKind, job: TextJob | null, toOverride?: string): Promise<boolean> {
-  if (c.is_demo) return false;
+  if (c.is_demo || !smsConfigured()) return false;
   if (!enabled(c, kind)) return false;
   const to = toOverride ?? job?.customerPhone;
   if (!to) return false;
@@ -136,6 +136,5 @@ export async function sendCustomerText(c: TextCompany, kind: CustomerTextKind, j
   });
   if (error) return false; // already sent
 
-  await sendSms(to, body);
-  return true;
+  return (await sendSms(to, body)) === "accepted";
 }

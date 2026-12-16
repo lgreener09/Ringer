@@ -8,13 +8,20 @@ function tw() {
   return client;
 }
 
-export async function sendSms(to: string, body: string): Promise<void> {
-  if (!to) return;
+export function smsConfigured() {
+  return Boolean(process.env.TWILIO_ACCOUNT_SID && process.env.TWILIO_AUTH_TOKEN && process.env.TWILIO_SMS_FROM);
+}
+
+export async function sendSms(to: string, body: string): Promise<"accepted" | "failed" | "unconfigured"> {
+  if (!to) return "failed";
+  if (!smsConfigured()) return "unconfigured";
   try {
-    await tw().messages.create({ from: env("TWILIO_SMS_FROM"), to, body });
+    const message = await tw().messages.create({ from: env("TWILIO_SMS_FROM"), to, body });
+    return ["failed", "undelivered", "canceled"].includes(message.status) ? "failed" : "accepted";
   } catch (err) {
     // A failed text must never break call handling; log and move on.
-    console.error("SMS failed", to, err);
+    console.error("SMS request failed", (err as { code?: number } | null)?.code);
+    return "failed";
   }
 }
 
@@ -47,14 +54,13 @@ export function jobCardText(job: JobCard): string {
     job.address ? `Address: ${job.address}` : null,
     job.address ? `Map: ${mapsLink(job.address)}` : null,
     `Details: ${job.summary}`,
-    `Via ${job.source} · ${process.env.NEXT_PUBLIC_APP_URL ?? ""}/dashboard/jobs/${job.id}`,
+    `Via ${job.source}${process.env.NEXT_PUBLIC_APP_URL ? ` · ${process.env.NEXT_PUBLIC_APP_URL}/dashboard/jobs/${job.id}` : ""}`,
   ];
   return lines.filter(Boolean).join("\n");
 }
 
 export async function sendJobCard(to: string | null | undefined, job: JobCard) {
-  if (!to) return;
-  await sendSms(to, jobCardText(job));
+  return sendSms(to ?? "", jobCardText(job));
 }
 
 export async function sendOwnerSummary(to: string | null | undefined, text: string) {

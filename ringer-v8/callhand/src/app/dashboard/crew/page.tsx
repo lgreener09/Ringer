@@ -1,7 +1,8 @@
 import Link from "next/link";
 import { getCtx, listWorkers, listJobs } from "@/lib/dashboard/data";
 import { getPlan } from "@/lib/plans";
-import { addWorker, setWorkerActive } from "../actions";
+import { RemoveButton } from "./remove-button";
+import { addWorker, removeWorker, setWorkerActive } from "../actions";
 import { Empty, Notice, PageHead, fmtPhone } from "../ui";
 
 export default async function Crew({ searchParams }: { searchParams: Promise<{ saved?: string; error?: string; demo?: string; limit?: string }> }) {
@@ -41,12 +42,21 @@ export default async function Crew({ searchParams }: { searchParams: Promise<{ s
                 </div>
                 <div className="item-meta">{fmtPhone(w.phone)}</div>
               </div>
-              <div className="item-side">
-                <form action={setWorkerActive}>
-                  <input type="hidden" name="id" value={w.id} />
-                  <input type="hidden" name="active" value={w.active ? "false" : "true"} />
-                  <button className="btn secondary sm" type="submit">{w.active ? "Pause texts" : "Resume texts"}</button>
-                </form>
+              <div className="item-side" style={{ flexWrap: "wrap" }}>
+                <div className="row">
+                  <form action={setWorkerActive}>
+                    <input type="hidden" name="id" value={w.id} />
+                    <input type="hidden" name="active" value={w.active ? "false" : "true"} />
+                    <button className="btn secondary sm" type="submit">{w.active ? "Pause texts" : "Resume texts"}</button>
+                  </form>
+                  {!load(w.id) && (
+                    <form action={removeWorker}>
+                      <input type="hidden" name="id" value={w.id} />
+                      <RemoveButton name={w.name} phone={fmtPhone(w.phone)} />
+                    </form>
+                  )}
+                </div>
+                {load(w.id) > 0 && <Link className="small" href="/dashboard/jobs">Reassign open jobs to remove</Link>}
               </div>
             </div>
           ))

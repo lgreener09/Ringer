@@ -235,7 +235,7 @@ export async function getUsage(ctx: Ctx): Promise<Usage> {
       overage: Math.max(0, used - plan.includedMinutes),
     };
   }
-  return usageSummary(ctx.company);
+  return usageSummary(ctx.company, await supabaseServer());
 }
 
 export interface Overview {

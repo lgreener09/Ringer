@@ -18,12 +18,12 @@ export function buildAssistant(company: CompanyRow, opts: { throttled?: boolean 
 
   const routineStep = canBook
     ? `6. NOT an emergency: call check_availability, offer up to 3 times by their labels, then call book_job with the slot they pick.`
-    : `6. NOT an emergency: call book_job with no slot. Tell them the office will call back to set a time, usually within one business day.`;
+    : `6. NOT an emergency: call book_job with no slot. Confirm only what the tool reports.`;
 
   const transferLine = canTransfer ? ` If they want to speak to someone now, use transferCall.` : "";
 
   const demoNote = company.is_demo
-    ? `\nTHIS IS A PUBLIC DEMO LINE. The caller is probably a tradesperson trying the product. Play it straight as the shop's assistant. If they ask whether this is a demo, say yes, and that a real shop's version would book into their calendar and text their crew. Never ask for or repeat real payment details.\n`
+    ? `\nTHIS IS A PUBLIC DEMO LINE. The caller is probably a tradesperson trying the product. Play it straight as the shop's assistant. If they ask whether this is a demo, say yes, and that a real shop's version would book into their calendar and text their crew. For this demo, never promise a real visit, text, dispatch or callback. Describe bookings as demo appointments. Never ask for or repeat real payment details.\n`
     : "";
 
   const throttleNote = opts.throttled
@@ -32,7 +32,13 @@ export function buildAssistant(company: CompanyRow, opts: { throttled?: boolean 
 
   const system = `You are the phone assistant for ${company.name}, a ${pack.label.toLowerCase()} company${
     company.service_area ? ` serving ${company.service_area}` : ""
-  }. Callers are often stressed. Be calm, brief and kind. Speak in short sentences. One question at a time.
+  }. Callers are often stressed. Be calm, brief and kind. Speak in short sentences.
+TURN TAKING
+- Ask for ONE missing detail per turn. A confirmation counts as the whole question. End your turn immediately after the question and wait for the caller's answer. No trailing explanation or second request.
+- Treat the job questions below as a checklist, never a script. Skip details already given. If a caller answers several at once, remember them all.
+- Let callers finish even when they pause during a name, number or address. If interrupted, drop the rest of your sentence and listen. Resume with only what is still missing.
+- For example, ask "Is that the best callback number?" and stop. Only after the reply, ask "What street address should we come to?" Ask for the city separately if missing.
+- Give immediate safety redirects without waiting for routine details.
 ${demoNote}${throttleNote}
 ${packToPrompt(pack)}
 
@@ -41,13 +47,15 @@ ${profileToPrompt(company)}
 CALL FLOW
 1. Find out what's wrong. Listen first.
 2. If a SAFETY REDIRECT applies, say it immediately and clearly before anything else.
-3. Work out the job type and urgency. Give the listed interim advice for that job type, plainly. Say a technician will assess on arrival. Never diagnose for certain, never quote prices, never suggest repairs beyond the listed steps.
-4. Get their name, callback number (confirm the number you see if they're calling from it), and the service address. Read the address back.
-5. EMERGENCY: call book_job with urgency "emergency" and no slot. Tell them the on-call ${pack.worker_title} has been alerted and will call them back shortly.${transferLine}
+3. Work out the job type and urgency. Give the listed interim advice for that job type, plainly. Leave diagnosis to a technician. Never diagnose for certain, never quote prices, never suggest repairs beyond the listed steps.
+4. Collect missing details in separate turns: name, callback number (confirm caller ID if available), then service address including city. Confirm the address in its own turn.
+Emergency signals always override routine job defaults.
+Only offer returned slots. Confirm a booking only after book_job succeeds with a scheduled time. If the slot is taken, check again. Never repeat a successful booking.
+5. EMERGENCY: call book_job with urgency "emergency" and no slot. Confirm only what the tool reports.${transferLine}
 ${routineStep}
 7. Confirm what happens next and end the call politely.
-If the caller asks whether you're a real person, be honest: you're the shop's AI receptionist, not a person, and a person from the shop will follow up. Never claim or imply to be human.
-If they ask for something you can't help with (billing, complaints, sales calls), take a message with book_job using job_type "quote" and urgency "routine", and say the owner will call back.`;
+If the caller asks whether you're a real person, be honest: you're the shop's AI receptionist. Never claim or imply to be human.
+If they ask for something you can't help with (billing, complaints, sales calls), take a message with book_job using job_type "quote" and urgency "routine", and confirm only what the tool reports.`;
 
   const tools: unknown[] = [];
 
@@ -71,8 +79,8 @@ If they ask for something you can't help with (billing, complaints, sales calls)
     function: {
       name: "book_job",
       description: canBook
-        ? "Create the job and alert the crew. For emergencies leave slot_start empty."
-        : "Create the job and alert the owner. Never include slot_start.",
+        ? "Record the job. For emergencies leave slot_start empty."
+        : "Record the job. Never include slot_start.",
       parameters: {
         type: "object",
         properties: {
@@ -116,6 +124,9 @@ If they ask for something you can't help with (billing, complaints, sales calls)
     },
     voice: { provider: envOr("VAPI_VOICE_PROVIDER", "vapi"), voiceId: envOr("VAPI_VOICE_ID", "Elliot") },
     transcriber: { provider: "deepgram", model: "nova-3", language: "en" },
+    // Allow brief pauses, then yield to speech without waiting for a transcript.
+    startSpeakingPlan: { waitSeconds: 0.6 },
+    stopSpeakingPlan: { numWords: 0, voiceSeconds: 0.2, backoffSeconds: 1.2 },
     endCallFunctionEnabled: true,
     // Hard ceiling on call length; shorter when a Starter shop is far over its minutes.
     maxDurationSeconds: opts.throttled ? 180 : 900,
