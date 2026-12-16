@@ -4,13 +4,21 @@ import { getPlan } from "@/lib/plans";
 import { profileToPrompt } from "@/lib/profile";
 import type { CompanyRow } from "@/lib/jobs";
 
+export function validCallerId(number?: string) {
+  return number && /^\+[1-9]\d{7,14}$/.test(number) ? number : null;
+}
+
 /**
  * Builds the Vapi assistant for one company at call time (returned from the
  * "assistant-request" webhook). The trade pack drives everything trade-specific;
  * the plan decides whether the AI books times or only takes the job down.
  * Field names follow Vapi's assistant schema; check them against Vapi's docs when you wire it up.
  */
-export function buildAssistant(company: CompanyRow, opts: { throttled?: boolean } = {}) {
+export function buildAssistant(company: CompanyRow, opts: { throttled?: boolean; callerNumber?: string } = {}) {
+  const caller = validCallerId(opts.callerNumber);
+  const callbackStep = caller
+    ? `Ask "Is the number you're calling from, ending in ${caller.slice(-4).split("").join(" ")}, the best callback number?" Wait. Only if confirmed, use "caller_id" for callback_number. If declined, ask for a different number.`
+    : "Caller ID is unavailable. Ask for a callback number. Never use caller_id.";
   const pack = getTradePack(company.trade_pack);
   const plan = getPlan(company.plan);
   const canBook = plan.features.booking && !opts.throttled;
@@ -48,12 +56,19 @@ CALL FLOW
 1. Find out what's wrong. Listen first.
 2. If a SAFETY REDIRECT applies, say it immediately and clearly before anything else.
 3. Work out the job type and urgency. Give the listed interim advice for that job type, plainly. Leave diagnosis to a technician. Never diagnose for certain, never quote prices, never suggest repairs beyond the listed steps.
-4. Collect missing details in separate turns: name, callback number (confirm caller ID if available), then service address including city. Confirm the address in its own turn.
+4. Collect missing details in separate turns: name, callback number, then service address including city. Confirm the address in its own turn.
+CALLBACK: ${callbackStep}
+If they already volunteered a different number, use that instead after confirmation. For dictated numbers, wait through pauses. Never guess missing digits or concatenate overlapping fragments. If uncertain, ask for the complete number again. Read it back once and wait for confirmation.
 Emergency signals always override routine job defaults.
 Only offer returned slots. Confirm a booking only after book_job succeeds with a scheduled time. If the slot is taken, check again. Never repeat a successful booking.
 5. EMERGENCY: call book_job with urgency "emergency" and no slot. Confirm only what the tool reports.${transferLine}
 ${routineStep}
-7. Confirm what happens next and end the call politely.
+7. Wait for book_job to return. A selected slot or "just a sec" is never a confirmation. Speak the result aloud before closing:
+- Scheduled: repeat the returned day, date and local time. For demos explicitly say "demo appointment".
+- Request only: say the request was recorded without a confirmed time. Never claim a booking or dispatch.
+- Conflict: offer new openings. Error or missing result: explain you cannot confirm the booking. Do not claim success or blindly retry.
+8. After explaining the outcome, ask "Is there anything else I can help you with?" STOP and wait for a new reply. Earlier answers to address or phone questions do not count. Silence is not consent to close.
+If interrupted, listen and finish any missing confirmation. If they need more help, help them, then ask again. Only after a clear decline or goodbye, thank them briefly, say goodbye and let them hang up.
 If the caller asks whether you're a real person, be honest: you're the shop's AI receptionist. Never claim or imply to be human.
 If they ask for something you can't help with (billing, complaints, sales calls), take a message with book_job using job_type "quote" and urgency "routine", and confirm only what the tool reports.`;
 
@@ -85,7 +100,7 @@ If they ask for something you can't help with (billing, complaints, sales calls)
         type: "object",
         properties: {
           customer_name: { type: "string" },
-          callback_number: { type: "string" },
+          callback_number: { type: "string", description: caller ? "Use caller_id only after explicit confirmation, otherwise the confirmed alternate number." : "Confirmed callback number." },
           address: { type: "string" },
           job_type: { type: "string" },
           urgency: { type: "string", enum: ["emergency", "urgent", "routine"] },
@@ -127,7 +142,9 @@ If they ask for something you can't help with (billing, complaints, sales calls)
     // Allow brief pauses, then yield to speech without waiting for a transcript.
     startSpeakingPlan: { waitSeconds: 0.6 },
     stopSpeakingPlan: { numWords: 0, voiceSeconds: 0.2, backoffSeconds: 1.2 },
-    endCallFunctionEnabled: true,
+    // Caller hangs up. A tool call must never disconnect them before the spoken result.
+    endCallFunctionEnabled: false,
+    endCallPhrases: [],
     // Hard ceiling on call length; shorter when a Starter shop is far over its minutes.
     maxDurationSeconds: opts.throttled ? 180 : 900,
     artifactPlan: { recordingEnabled: true },

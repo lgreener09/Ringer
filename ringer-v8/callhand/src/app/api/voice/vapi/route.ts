@@ -1,8 +1,8 @@
 import { NextResponse } from "next/server";
 import { supabaseAdmin } from "@/lib/supabase/admin";
-import { buildAssistant } from "@/lib/voice/assistant";
+import { buildAssistant, validCallerId } from "@/lib/voice/assistant";
 import { createJobFromIntake, type CompanyRow } from "@/lib/jobs";
-import { findOpenSlots, isSlotFree } from "@/lib/scheduling";
+import { findOpenSlots, formatLocal, isSlotFree } from "@/lib/scheduling";
 import { getTradePack, getJobType, type Urgency } from "@/lib/trade-packs";
 import { sendOwnerSummary } from "@/lib/notify";
 import { getPlan, isServiceActive } from "@/lib/plans";
@@ -79,7 +79,7 @@ export async function POST(req: Request) {
         });
       }
       const throttled = await shouldThrottle(company);
-      return NextResponse.json({ assistant: buildAssistant(company, { throttled }) });
+      return NextResponse.json({ assistant: buildAssistant(company, { throttled, callerNumber: msg.call?.customer?.number ?? msg.customer?.number }) });
     }
 
     case "tool-calls": {
@@ -142,6 +142,17 @@ async function runTool(company: CompanyRow, name: string, args: Record<string, s
   }
 
   if (name === "book_job") {
+    const callback = typeof args.callback_number === "string" ? args.callback_number.trim() : "";
+    const provided = callback === "caller_id"
+      ? validCallerId(msg.call?.customer?.number ?? msg.customer?.number)
+      : callback;
+    const digits = provided?.replace(/\D/g, "") ?? "";
+    const customerPhone = provided && /^\+?[\d ().-]+$/.test(provided)
+      && (provided.startsWith("+") ? validCallerId("+" + digits) : /^1?\d{10}$/.test(digits))
+      ? provided : null;
+    if (!customerPhone && args.urgency !== "emergency") {
+      return "No job saved. Ask for the full callback number, confirm it and try again.";
+    }
     const callerNumber = msg.call?.customer?.number ?? msg.customer?.number ?? null;
     const jobType = getJobType(pack, args.job_type);
     // Plans without booking never schedule a time, whatever the model sends.
@@ -152,7 +163,7 @@ async function runTool(company: CompanyRow, name: string, args: Record<string, s
     const { jobId, jobTypeLabel, start } = await createJobFromIntake(company, {
       source: "call",
       customerName: args.customer_name || null,
-      customerPhone: args.callback_number || callerNumber,
+      customerPhone,
       address: args.address || null,
       jobTypeId: args.job_type,
       urgency: (["emergency", "urgent", "routine"].includes(args.urgency) ? args.urgency : "routine") as Urgency,
@@ -169,13 +180,16 @@ async function runTool(company: CompanyRow, name: string, args: Record<string, s
           { onConflict: "vapi_call_id" },
         );
     }
-    if (company.is_demo) {
-      return start
-        ? "Booked a demo appointment. Confirm the selected time as a demo only."
-        : "Demo request recorded. No appointment or real dispatch. Do not promise a callback.";
+    const closing = 'Then ask "Is there anything else I can help you with?" and wait for their reply.';
+    if (start) {
+      const label = formatLocal(start, company.timezone);
+      const appointment = company.is_demo ? "demo appointment" : jobTypeLabel;
+      return `Booked. Say aloud: "Your ${appointment} is booked for ${label}." ${closing}`;
     }
-    if (start) return `Booked ${jobTypeLabel}. Confirm the selected time with the caller.`;
-    return "Request recorded without an appointment. Do not claim anyone received a notification.";
+    const result = company.is_demo
+      ? "Demo request recorded. No appointment or real dispatch. Do not promise a callback."
+      : "Request recorded without an appointment. Do not claim anyone received a notification.";
+    return `Tell the caller the outcome: ${result} ${closing}`;
   }
 
   await sendOwnerSummary(company.owner_phone, `Unknown tool requested on a call: ${name}`);
