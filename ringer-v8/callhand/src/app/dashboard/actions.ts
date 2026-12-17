@@ -1,5 +1,6 @@
 "use server";
 
+import { outsideHours } from "./jobs/[id]/shop-time";
 import { isSlotFree } from "@/lib/scheduling";
 import { syncAfter } from "@/lib/google/sync";
 
@@ -160,6 +161,8 @@ export async function rescheduleJob(fd: FormData) {
   const start = fromZonedTime(`${date}T${time}:00`, ctx.company.timezone);
   if (start <= new Date()) redirect(`${back}?error=That time is in the past`);
   if (["done","cancelled"].includes(job.status)) redirect(back+"?error=Reopen the job before rescheduling");
+  if (outsideHours(date,time,duration,ctx.company.business_hours) && str(fd,"after_hours") !== date+"T"+time)
+    redirect(back+"?error=Confirm the visit outside shop hours before saving.");
   await requireOpening(ctx.company.id,start.toISOString(),duration,back,id);
   const saved = await supabase
     .from("jobs")

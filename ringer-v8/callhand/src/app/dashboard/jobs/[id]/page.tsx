@@ -1,3 +1,4 @@
+import { VisitTime } from "./visit-time";
 import { bookingCode, phoneKey } from "@/lib/voice/identity";
 import { checkGoogleWindow } from "@/lib/google/busy";
 import { CrewMessage } from "./crew-message";
@@ -78,7 +79,12 @@ export default async function JobDetail({
         </div>
       </div>
 
-      <Notice sp={sp} />
+      {sp.saved && !sp.error && !closed && job.scheduled_start && job.scheduled_end ?
+        <div role="status" className="alert-box info">
+          <strong>Saved in Ringer.</strong>{" "}
+          {formatInTimeZone(new Date(job.scheduled_start),tz,"EEE, MMM d 'at' h:mm a")} to{" "}
+          {formatInTimeZone(new Date(job.scheduled_end),tz,"EEE, MMM d 'at' h:mm a zzz")}
+        </div> : <Notice sp={sp} />}
       {sp.dispatch && job.status === "dispatched" && (
         <div className="alert-box info" role="status">
           Marked on the way. {ctx.company.is_demo ? "Demo mode skips customer texts." :
@@ -233,16 +239,9 @@ export default async function JobDetail({
             </div>}
             <form action={rescheduleJob} className="stack">
               <input type="hidden" name="id" value={job.id} />
-              <div className="field-grid">
-                <div>
-                  <label htmlFor="date">Date</label>
-                  <input id="date" name="date" type="date" required defaultValue={job.scheduled_start ? formatInTimeZone(new Date(job.scheduled_start), tz, "yyyy-MM-dd") : ""} />
-                </div>
-                <div>
-                  <label htmlFor="time">Time</label>
-                  <input id="time" name="time" type="time" required step={900} defaultValue={job.scheduled_start ? formatInTimeZone(new Date(job.scheduled_start), tz, "HH:mm") : ""} />
-                </div>
-              </div>
+              <VisitTime key={job.scheduled_start ?? "new"} zone={tz} hours={ctx.company.business_hours} duration={jobType.duration_minutes}
+                day={job.scheduled_start ? formatInTimeZone(new Date(job.scheduled_start),tz,"yyyy-MM-dd") : ""}
+                time={job.scheduled_start ? formatInTimeZone(new Date(job.scheduled_start),tz,"HH:mm") : ""} />
               <p className="hint" style={{ margin: 0 }}>Takes about {jobType.duration_minutes} minutes. We&apos;ll check it doesn&apos;t overlap another job.</p>
               <button className="btn secondary" type="submit">Save time</button>
             </form>
