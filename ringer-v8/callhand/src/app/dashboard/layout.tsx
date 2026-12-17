@@ -1,5 +1,7 @@
 export const dynamic = "force-dynamic";
 
+import { headers } from "next/headers";
+import { previewState } from "@/lib/preview-login";
 import Link from "next/link";
 import { getCtx, listJobs, listThreads } from "@/lib/dashboard/data";
 import { APP_NAME } from "@/lib/env";
@@ -11,6 +13,7 @@ import { acceptTerms } from "./actions";
 import { Icon, fmtPhone } from "./ui";
 
 export default async function DashboardLayout({ children }: { children: React.ReactNode }) {
+  const isTest = previewState((await headers()).get("host")) === "test";
   const ctx = await getCtx();
   const { company } = ctx;
   const [open, attention] = await Promise.all([listJobs(ctx, "open"), listThreads(ctx, "attention")]);
@@ -40,6 +43,7 @@ export default async function DashboardLayout({ children }: { children: React.Re
       </aside>
 
       <div className="main">
+        {isTest && <div style={{padding:"8px 18px",background:"#fef3c7",color:"#713f12"}}><strong>Ringer-Test</strong> · Test database · Use sample customer details only</div>}
         {ctx.preview && process.env.PREVIEW_HIDE_BANNER !== "1" && (
           <div className="banner demo">Demo dashboard with sample data. Nothing you click here is saved.</div>
         )}

@@ -1,4 +1,6 @@
-import { cookies } from "next/headers";
+import { linkMessage, previewState, testLogin } from "@/lib/preview-login";
+import LinkError from "./LinkError";
+import { cookies, headers } from "next/headers";
 import { redirect } from "next/navigation";
 import { supabaseServer } from "@/lib/supabase/server";
 import { APP_NAME } from "@/lib/env";
@@ -6,19 +8,27 @@ import { APP_NAME } from "@/lib/env";
 // The email being signed in is kept in a short-lived cookie (not the URL) between the two steps.
 const EMAIL_COOKIE = "ringer_login_email";
 
+async function checkLogin() {
+  const state = previewState((await headers()).get("host"));
+  if (state !== "normal" && state !== "test") redirect("/login");
+}
+
 async function sendLink(formData: FormData) {
   "use server";
+  await checkLogin();
   const email = String(formData.get("email") ?? "").trim().toLowerCase();
   if (!email) redirect("/login?error=Enter your email");
   const supabase = await supabaseServer();
   const { error } = await supabase.auth.signInWithOtp({
     email,
-    options: { emailRedirectTo: `${process.env.NEXT_PUBLIC_APP_URL}/auth/callback` },
+    options: { emailRedirectTo: `${process.env.NEXT_PUBLIC_APP_URL?.trim().replace(/\/+$/, "")}/auth/callback` },
   });
-  // A double tap sends two requests; the second hits Supabase's 60-second per-user limit.
-  // The first code is already on its way, so go to the code screen instead of showing an error.
-  const alreadySent = error && (error.code === "over_email_send_rate_limit" || /only request this after/i.test(error.message));
-  if (error && !alreadySent) redirect(`/login?error=${encodeURIComponent(error.message)}`);
+  if (error) {
+    const reason = error.status === 429 || /only request this after/i.test(error.message)
+      ? linkMessage("over_email_send_rate_limit")
+      : "We couldn't send a sign-in email. Check your address and try again.";
+    redirect("/login?error=" + encodeURIComponent(reason));
+  }
   const jar = await cookies();
   jar.set(EMAIL_COOKIE, email, { httpOnly: true, secure: true, sameSite: "lax", path: "/login", maxAge: 60 * 60 });
   redirect("/login?sent=1");
@@ -27,6 +37,7 @@ async function sendLink(formData: FormData) {
 async function verifyCode(formData: FormData) {
   "use server";
   const jar = await cookies();
+  await checkLogin();
   const email = jar.get(EMAIL_COOKIE)?.value;
   if (!email) redirect("/login?error=Enter your email to get a new code");
   const token = String(formData.get("code") ?? "").replace(/\D/g, "");
@@ -46,6 +57,20 @@ async function startOver() {
 }
 
 export default async function Login({ searchParams }: { searchParams: Promise<{ sent?: string; error?: string }> }) {
+  const state = previewState((await headers()).get("host"));
+  if (state !== "normal" && state !== "test") {
+    const reason = {
+      database: "NEXT_PUBLIC_SUPABASE_URL does not match Ringer-Test.",
+      site: "NEXT_PUBLIC_APP_URL does not match the test branch.",
+      samples: "Sample dashboard mode is enabled. Disable DASHBOARD_PREVIEW for this test.",
+      alias: "Open the test branch to sign in.",
+    }[state];
+    return <main className="wrap" style={{ maxWidth: 480, paddingTop: 80 }}>
+      <div className="card stack"><h1>Preview setup required</h1><p>{reason}</p>
+      {state === "alias" ? <a href={testLogin}>Open Ringer-Test</a> :
+        <p>Check the branch settings in Vercel before signing in.</p>}</div>
+    </main>;
+  }
   const sp = await searchParams;
   const jar = await cookies();
   const pendingEmail = jar.get(EMAIL_COOKIE)?.value;
@@ -54,12 +79,15 @@ export default async function Login({ searchParams }: { searchParams: Promise<{ 
   return (
     <main className="wrap" style={{ maxWidth: 420, paddingTop: 80 }}>
       <div className="card stack">
-        <h1>{APP_NAME}</h1>
+        <h1>{state === "test" ? "Ringer-Test" : APP_NAME}</h1>
+        {state === "test" && <small>Test database · Use sample customer details only</small>}
+        <LinkError />
         {showCode ? (
           <>
             <p>
-              We emailed a sign-in code to <strong>{pendingEmail}</strong>. Type it below, or tap the link in the email.
+              Check <strong>{pendingEmail}</strong>. Open the newest sign-in link in this same browser. If your email includes a code, you can enter it below instead.
             </p>
+            <a href="/dashboard">I opened the link — check my sign-in</a>
             <form action={verifyCode} className="stack">
               <div>
                 <label htmlFor="code">Sign-in code</label>
@@ -88,7 +116,7 @@ export default async function Login({ searchParams }: { searchParams: Promise<{ 
               <label htmlFor="email">Work email</label>
               <input id="email" name="email" type="email" required autoComplete="email" />
             </div>
-            <button className="btn" type="submit">Email me a sign-in code</button>
+            <button className="btn" type="submit">Send sign-in email</button>
             {sp.error && <p style={{ color: "var(--emergency)" }}>{sp.error}</p>}
           </form>
         )}
