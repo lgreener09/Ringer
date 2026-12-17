@@ -1,12 +1,12 @@
 import Link from "next/link";
 import "../marketing.css";
 import { SiteHeader, SiteFooter } from "@/components/SiteChrome";
+import { CONTACT_EMAIL } from "@/lib/public-contact";
 import { APP_NAME } from "@/lib/env";
 
 export const metadata = { title: `Privacy · ${APP_NAME}` };
 
-const CONTACT_EMAIL = process.env.NEXT_PUBLIC_CONTACT_EMAIL || "[CONTACT EMAIL]";
-const UPDATED = "[DATE]";
+const UPDATED = "December 16, 2026";
 
 // Starting point written for PIPEDA. Have a lawyer review it before launch.
 export default function Privacy() {
@@ -40,10 +40,10 @@ export default function Privacy() {
         <p>Recordings and transcripts are kept for [12 months] unless the shop deletes them sooner. Job records are kept while the shop is a customer and for [24 months] after.</p>
 
         <h2>Your choices</h2>
-        <p>You can ask for access to, correction of, or deletion of your personal information by emailing {CONTACT_EMAIL}. We will reply within 30 days.</p>
+        <p>You can ask for access to, correction of, or deletion of your personal information by emailing <a href={`mailto:${CONTACT_EMAIL}`}>{CONTACT_EMAIL}</a>. We will reply within 30 days.</p>
 
         <h2>Contact</h2>
-        <p>Privacy officer: [NAME], {CONTACT_EMAIL}.</p>
+        <p>Email our privacy officer at <a href={`mailto:${CONTACT_EMAIL}`}>{CONTACT_EMAIL}</a>.</p>
       </main>
       <SiteFooter />
     </div>

@@ -1,8 +1,7 @@
 import Link from "next/link";
 import { Logo } from "./Logo";
+import { CONTACT_EMAIL } from "@/lib/public-contact";
 import { APP_NAME } from "@/lib/env";
-
-const CONTACT_EMAIL = process.env.NEXT_PUBLIC_CONTACT_EMAIL || "";
 
 export function SiteHeader({ current }: { current?: "features" | "pricing" }) {
   return (
@@ -46,7 +45,7 @@ export function SiteFooter() {
             <h3>Get started</h3>
             <Link href="/#pilot">Free 30-day pilot</Link>
             <Link href="/login">Sign in</Link>
-            {CONTACT_EMAIL && <a href={`mailto:${CONTACT_EMAIL}`}>{CONTACT_EMAIL}</a>}
+            <a href={`mailto:${CONTACT_EMAIL}`}>{CONTACT_EMAIL}</a>
           </nav>
           <nav aria-label="Legal">
             <h3>Legal</h3>

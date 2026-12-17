@@ -1,12 +1,12 @@
 import Link from "next/link";
 import "../marketing.css";
 import { SiteHeader, SiteFooter } from "@/components/SiteChrome";
+import { CONTACT_EMAIL } from "@/lib/public-contact";
 import { APP_NAME } from "@/lib/env";
 import { TERMS_VERSION } from "@/lib/terms";
 
 export const metadata = { title: `Terms of service · ${APP_NAME}` };
 
-const CONTACT_EMAIL = process.env.NEXT_PUBLIC_CONTACT_EMAIL || "[CONTACT EMAIL]";
 const ENTITY = "[LEGAL ENTITY NAME, e.g. Ringer Inc.]";
 
 // DRAFT for lawyer review. Bracketed items must be filled in before launch.
@@ -60,7 +60,7 @@ export default function Terms() {
         <p>Either side can end this agreement by cancelling. We can suspend or end service for non-payment or serious misuse. After cancellation you can export your data for [30] days, then we delete it, except where the law requires us to keep it.</p>
 
         <h2>9. General</h2>
-        <p>These terms are governed by the laws of Ontario and the federal laws of Canada that apply there. If we change these terms, we&apos;ll ask you to accept the new version in your dashboard. Questions: {CONTACT_EMAIL}.</p>
+        <p>These terms are governed by the laws of Ontario and the federal laws of Canada that apply there. If we change these terms, we&apos;ll ask you to accept the new version in your dashboard. Questions: <a href={`mailto:${CONTACT_EMAIL}`}>{CONTACT_EMAIL}</a>.</p>
       </main>
       <SiteFooter />
     </div>
