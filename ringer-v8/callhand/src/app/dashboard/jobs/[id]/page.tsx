@@ -1,4 +1,5 @@
 import { bookingCode, phoneKey } from "@/lib/voice/identity";
+import { checkGoogleWindow } from "@/lib/google/busy";
 import { CrewMessage } from "./crew-message";
 import { StatusButton } from "./status-button";
 import Link from "next/link";
@@ -24,13 +25,18 @@ export default async function JobDetail({
   searchParams,
 }: {
   params: Promise<{ id: string }>;
-  searchParams: Promise<{ saved?: string; sms?: string; dispatch?: string; error?: string; demo?: string }>;
+  searchParams: Promise<{ checkCalendar?: string; saved?: string; sms?: string; dispatch?: string; error?: string; demo?: string }>;
 }) {
   const [{ id }, sp] = await Promise.all([params, searchParams]);
   const ctx = await getCtx();
   const found = await getJob(ctx, id);
   if (!found) notFound();
   const { job, calls, threads, texts } = found;
+  const checkable = !ctx.preview && ["scheduled","dispatched"].includes(job.status) && job.scheduled_start && job.scheduled_end;
+  const report = checkable && sp.checkCalendar === "1"
+    ? await checkGoogleWindow(ctx.company.id, new Date(job.scheduled_start!), new Date(job.scheduled_end!), job.id)
+        .catch(() => null)
+    : undefined;
   const workers = (await listWorkers(ctx)).filter((w) => w.active || w.id === job.worker?.id);
   const tz = ctx.company.timezone;
   const reference = ctx.company.is_demo && !ctx.preview && job.source === "call" &&
@@ -209,6 +215,22 @@ export default async function JobDetail({
 
           <section className="card stack">
             <h2>{job.scheduled_start ? "Reschedule" : "Book a time"}</h2>
+            {checkable && <div className="stack">
+              <p className="hint">Only Busy events on the connected primary Google calendar block a time. Other calendars shown alongside it are excluded.</p>
+              <a href={`/dashboard/jobs/${job.id}?checkCalendar=1#calendar-check`} id="calendar-check">
+                Check Google Calendar for the saved appointment
+              </a>
+              {report !== undefined && <div role="status" className="alert-box info">
+                {!report ? "Could not check Google Calendar. Check the connection in Settings."
+                  : !report.connected ? "Google Calendar is not connected."
+                  : <>
+                    <strong>{report.busy.length ? "Conflict detected" : "No other Busy event found"}</strong>
+                    <p>{fmtWhen(job.scheduled_start!,tz)} to {formatInTimeZone(new Date(job.scheduled_end!),tz,"h:mm a zzz")}</p>
+                    <p>Other overlapping events on the primary calendar — Busy {report.busy.length}, Free {report.free}.</p>
+                    <p>{report.own ? "This job’s own event was excluded." : "This job’s event was not found in that window. Check sync in Settings."}</p>
+                  </>}
+              </div>}
+            </div>}
             <form action={rescheduleJob} className="stack">
               <input type="hidden" name="id" value={job.id} />
               <div className="field-grid">

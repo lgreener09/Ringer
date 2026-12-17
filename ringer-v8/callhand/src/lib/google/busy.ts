@@ -14,8 +14,16 @@ export function intervals(entries:Entry[], zone:string, skip?:string): [number,n
     .map(e => [millis(e.start,zone),millis(e.end,zone)]);
 }
 export async function calendarBusy(company:string, start:Date, end:Date, excludeJobId?:string) {
+  const check = await checkGoogleWindow(company,start,end,excludeJobId);
+  return check.busy;
+}
+
+export async function checkGoogleWindow(company:string, start:Date, end:Date, excludeJobId?:string) {
+  if (!(start < end)) throw new Error("Invalid calendar window");
   const token = await access(company);
-  if (!token) return [];
+  if (!token) return {connected:false, own:false, free:0, busy:[] as [number,number][]};
+  let own = false;
+  let free = 0;
   let skip: string | undefined;
   if (excludeJobId) {
     const {data,error} = await supabaseAdmin().from("google_job_sync").select("event_id")
@@ -31,8 +39,17 @@ export async function calendarBusy(company:string, start:Date, end:Date, exclude
     if (!response.ok) throw new Error("Cannot verify Google Calendar");
     const data = await response.json();
     if (!Array.isArray(data.items) || !data.timeZone) throw new Error("Incomplete availability");
-    busy.push(...intervals(data.items,data.timeZone,skip));
-    if (!data.nextPageToken) return busy;
+    for (const entry of data.items as Entry[]) {
+      if (entry.status === "cancelled") continue;
+      if (!entry.id) throw new Error("Missing calendar event id");
+      const a = millis(entry.start,data.timeZone);
+      const b = millis(entry.end,data.timeZone);
+      if (a >= +end || b <= +start) continue;
+      if (entry.id === skip) own = true;
+      else if (entry.transparency === "transparent") free++;
+      else busy.push([a,b]);
+    }
+    if (!data.nextPageToken) return {connected:true, own, free, busy};
     params.set("pageToken",data.nextPageToken);
   }
   throw new Error("Calendar result too large");
