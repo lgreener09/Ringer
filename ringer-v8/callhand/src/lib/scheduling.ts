@@ -19,14 +19,13 @@ interface CompanyHours {
 const DAY_KEYS = ["sun", "mon", "tue", "wed", "thu", "fri", "sat"] as const;
 
 /**
- * Find open slots inside business hours over the next `days` days, skipping
- * anything that overlaps an existing scheduled job. V1 treats the shop as one
- * crew; per-worker calendars and Google/Outlook calendar sync come later.
+ * Find open slots inside business hours over the next `days` days, excluding
+ * active jobs and Busy events on the connected primary calendar.
  */
 export async function findOpenSlots(
   company: CompanyHours,
   durationMinutes: number,
-  opts: { days?: number; max?: number; stepMinutes?: number; now?: Date; excludeJobId?: string; firstDay?: number; period?: string } = {},
+  opts: { days?: number; max?: number; stepMinutes?: number; now?: Date; excludeJobId?: string; firstDay?: number; period?: string; fromTime?: string } = {},
 ): Promise<Slot[]> {
   const days = opts.days ?? 5;
   const max = opts.max ?? 3;
@@ -34,6 +33,7 @@ export async function findOpenSlots(
   const now = opts.now ?? new Date();
   const tz = company.timezone;
 
+  if (opts.fromTime && !/^([01]\d|2[0-3]):[0-5]\d$/.test(opts.fromTime)) return [];
   const calendar = shopCalendar(tz, now);
   const horizon = addDays(now, days + 1);
   const { data: jobs, error } = await supabaseAdmin()
@@ -64,13 +64,14 @@ export async function findOpenSlots(
     const open = fromZonedTime(`${dateStr}T${hours[0]}:00`, tz);
     const close = fromZonedTime(`${dateStr}T${hours[1]}:00`, tz);
 
+    const requested = opts.fromTime ? fromZonedTime(`${dateStr}T${opts.fromTime}:00`, tz) : null;
     const noon = fromZonedTime(`${dateStr}T12:00:00`, tz);
     for (let start = open; addMinutes(start, durationMinutes) <= close && slots.length < max; start = addMinutes(start, step)) {
       const end = addMinutes(start, durationMinutes);
       if (opts.period === "morning" && start >= noon) break;
       if (opts.period === "afternoon" && start < noon) continue;
       if (opts.excludeJobId && jobs?.some(j => j.id === opts.excludeJobId && new Date(j.scheduled_start).getTime() === +start)) continue;
-      if (start < earliest) continue;
+      if (start < earliest || (requested && start < requested)) continue;
       if (busy.some(([bs, be]) => start < be && end > bs)) continue;
       slots.push({
         start: start.toISOString(),
@@ -82,6 +83,20 @@ export async function findOpenSlots(
     }
   }
   return slots;
+}
+
+/** Recheck voice offers before saving, including newly busy times. */
+export async function voiceSlotAvailable(company: CompanyHours, iso: string, duration: number, excludeJobId?: string, now = new Date()) {
+  const start = new Date(iso);
+  if (!Number.isFinite(+start) || start.toISOString() !== iso) return false;
+  const date = formatInTimeZone(start, company.timezone, "yyyy-MM-dd");
+  const day = shopCalendar(company.timezone, now).days.findIndex(d => d.key === date);
+  if (day < 0) return false;
+  const slots = await findOpenSlots(company, duration, {
+    now, firstDay: day, days: day, excludeJobId,
+    fromTime: formatInTimeZone(start, company.timezone, "HH:mm"),
+  });
+  return slots.some(slot => slot.start === iso);
 }
 
 /** True if no scheduled/dispatched job overlaps [start, start + duration). */

@@ -27,7 +27,7 @@ export function buildAssistant(company: CompanyRow, opts: { throttled?: boolean;
   const canTransfer = plan.features.liveTransfer && !!company.oncall_phone && !company.is_demo;
 
   const routineStep = canBook
-    ? `6. NOT an emergency: Use the caller's requested day and time period in check_availability. Offer the matching time first and ask if it works. If they say "tomorrow" after you offered a single time tomorrow, use that slot. If the date is ambiguous, confirm the weekday and date. Never read ISO codes. Call book_job only with the exact returned slot they accept.`
+    ? `6. NOT an emergency: Use the caller's requested day in check_availability. For a specific time, pass from_time. Use period only for an explicit morning or afternoon request. If the time differs, offer it as an alternative and wait for acceptance. Never mention other calendar events. Offer the matching time first and ask if it works. If they say "tomorrow" after you offered a single time tomorrow, use that slot. If the date is ambiguous, confirm the weekday and date. Never read ISO codes. Call book_job only with the exact returned slot they accept.`
     : `6. NOT an emergency: call book_job with no slot. Confirm only what the tool reports.`;
 
   const transferLine = canTransfer ? ` If they want to speak to someone now, use transferCall.` : "";
@@ -98,6 +98,7 @@ If they ask for something you can't help with (billing, complaints, sales calls)
           properties: {
             job_type: { type: "string", description: "Trade-pack job type id" },
             day: { type: "string", description: "today, tomorrow, next_week, or YYYY-MM-DD from the shop calendar. Omit if flexible." },
+            from_time: { type: "string", description: "For a specific time use local HH:mm (24-hour). Finds that start or the next later opening on each requested day." },
             period: { type: "string", enum: ["morning", "afternoon"], description: "Only if requested." },
           },
           required: ["job_type"],

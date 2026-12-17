@@ -6,7 +6,7 @@ import { NextResponse } from "next/server";
 import { supabaseAdmin } from "@/lib/supabase/admin";
 import { buildAssistant, validCallerId } from "@/lib/voice/assistant";
 import { createJobFromIntake, type CompanyRow } from "@/lib/jobs";
-import { findOpenSlots, formatLocal, isSlotFree } from "@/lib/scheduling";
+import { findOpenSlots, formatLocal, voiceSlotAvailable } from "@/lib/scheduling";
 import { getTradePack, getJobType, type Urgency } from "@/lib/trade-packs";
 import { sendOwnerSummary } from "@/lib/notify";
 import { getPlan, isServiceActive } from "@/lib/plans";
@@ -160,7 +160,7 @@ async function runTool(company: CompanyRow, name: string, args: Record<string, s
     if (firstDay < 0) return `${context} Ask for a date within this calendar. No availability checked.`;
     const lastDay = day === "next_week" ? monday + 6 : day ? firstDay : 5;
     const slots = await findOpenSlots(company, jobType.duration_minutes, {
-      now, firstDay, days: lastDay, period: args.period,
+      now, firstDay, days: lastDay, period: args.period, fromTime: args.from_time,
     });
     if (!slots.length) return "No openings in the requested window. Ask if another time would work. Do not promise a callback.";
     const offers = slots.map(s => {
@@ -187,8 +187,8 @@ async function runTool(company: CompanyRow, name: string, args: Record<string, s
     const jobType = getJobType(pack, args.job_type);
     // Never turn an emergency intake into a scheduled visit, even with a model-supplied slot.
     if (args.urgency === "emergency" || !getPlan(company.plan).features.booking) args.slot_start = "";
-    if (args.slot_start && !(await isSlotFree(company.id, args.slot_start, jobType.duration_minutes))) {
-      return "That time was just taken. Call check_availability again and offer the new times.";
+    if (args.slot_start && !(await voiceSlotAvailable(company, args.slot_start, jobType.duration_minutes))) {
+      return "That time is unavailable. No job saved. Call check_availability again and offer the new times.";
     }
     const { jobId, jobTypeLabel, start } = await createJobFromIntake(company, {
       source: "call",

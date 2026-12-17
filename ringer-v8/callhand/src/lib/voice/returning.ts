@@ -1,7 +1,7 @@
 import { syncAfter } from "@/lib/google/sync";
 import { supabaseAdmin } from "@/lib/supabase/admin";
 import type { CompanyRow } from "@/lib/jobs";
-import { findOpenSlots, formatLocal } from "@/lib/scheduling";
+import { findOpenSlots, formatLocal, voiceSlotAvailable } from "@/lib/scheduling";
 import { getJobType, getTradePack } from "@/lib/trade-packs";
 import { getPlan } from "@/lib/plans";
 import { shopCalendar } from "./calendar";
@@ -22,6 +22,7 @@ export const returningTool = {
         name: { type: "string", description: "Name supplied by caller" },
         code: { type: "string", description: "Eight digits supplied by caller, including leading zeros" },
         day: { type: "string", description: "For options: today, tomorrow, next_week or YYYY-MM-DD" },
+        from_time: { type: "string", description: "For a specific time use local HH:mm (24-hour). Finds that start or the next later opening on each requested day." },
         period: { type: "string", enum: ["morning", "afternoon"] },
         slot: { type: "string", description: "For move: exact ISO start from options" },
         commit: { type: "boolean", description: "True only after a fresh yes to the move question or the exact cancellation phrase" },
@@ -35,7 +36,7 @@ export const returningInstructions = `
 RETURNING CALLERS (after immediate safety redirects, before routine intake)
 For an existing appointment or recurring issue, ask for their booking name, then their eight-digit booking code in separate turns. Use manage_visit with the caller's exact answers. Never hint at a match, name, phone, address or time before verification. Missing code or different phone: refer to the shop. Never use book_job to change a visit.
 For an inquiry use lookup. For a repeat problem use repeat_issue and ask whether it is the same issue. Recheck current safety and urgency. Only start a new intake if they explicitly want a separate job.
-When asked to reschedule, use options with the requested day. If multiple choices, ask which one and call move without commit for the chosen ISO slot. Whenever the tool returns a move question, ask it exactly once, word for word. Never speak internal fields or ask for numbers to move. STOP. Only after a direct yes to that question, call move with the exact proposed slot and commit true. A correction, question or refusal never counts. If they change their mind, leave the appointment alone. If the check fails, offer a fresh proposal.
+When asked to reschedule, use options with the requested day and from_time for a specific local time. If multiple choices, ask which one and call move without commit for the chosen ISO slot. Whenever the tool returns a move question, ask it exactly once, word for word. Never speak internal fields or ask for numbers to move. STOP. Only after a direct yes to that question, call move with the exact proposed slot and commit true. A correction, question or refusal never counts. If they change their mind, leave the appointment alone. If the check fails, offer a fresh proposal.
 For cancellation use cancel without commit. Read the returned cancellation request and STOP. Only after the caller speaks that phrase in a separate turn repeat cancel with commit true. Only confirm a change after explicit tool success. Never promise texts or a real dispatch.`;
 
 function spokenDate(iso: string, timeZone: string) {
@@ -107,7 +108,7 @@ export async function manageVisit(company: CompanyRow, args: Args, caller: strin
   if (!(duration > 0 && duration <= 1440)) return denied;
   const { days, monday } = shopCalendar(company.timezone, now);
   const slots = (firstDay: number, last: number, period?: string) =>
-    findOpenSlots(company, duration, { now, excludeJobId: job.id, firstDay, days: last, period });
+    findOpenSlots(company, duration, { now, excludeJobId: job.id, firstDay, days: last, period, fromTime: args.from_time });
   const minute = Math.floor(+now / 60000);
   function proposal(target: string) {
     const question = `Should I move your appointment from ${spokenDate(job.scheduled_start, company.timezone)} to ${spokenDate(target, company.timezone)}?`;
@@ -132,10 +133,7 @@ export async function manageVisit(company: CompanyRow, args: Args, caller: strin
   if (action === "move") {
     const time = Date.parse(args.slot);
     if (!Number.isFinite(time) || time === start) return "Choose a different opening. No change.";
-    const key = shopCalendar(company.timezone, new Date(time)).days[0].key;
-    const d = days.findIndex(day => day.key === key);
-    const hour = Number(new Intl.DateTimeFormat("en-GB", { timeZone: company.timezone, hour: "2-digit", hourCycle: "h23" }).format(time));
-    if (d < 0 || !(await slots(d, d, hour < 12 ? "morning" : "afternoon")).some(s => s.start === args.slot))
+    if (!(await voiceSlotAvailable(company, args.slot, duration, job.id, now)))
       return "That time is unavailable. Check options again. Original booking unchanged.";
     target = args.slot;
   }
