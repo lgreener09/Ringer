@@ -25,7 +25,7 @@ const DAY_KEYS = ["sun", "mon", "tue", "wed", "thu", "fri", "sat"] as const;
 export async function findOpenSlots(
   company: CompanyHours,
   durationMinutes: number,
-  opts: { days?: number; max?: number; stepMinutes?: number; now?: Date; excludeJobId?: string; firstDay?: number; period?: string } = {},
+  opts: { days?: number; max?: number; stepMinutes?: number; now?: Date; excludeJobId?: string; firstDay?: number; period?: string; after?: string; before?: string; onePerDay?: boolean } = {},
 ): Promise<Slot[]> {
   const days = opts.days ?? 5;
   const max = opts.max ?? 3;
@@ -67,6 +67,8 @@ export async function findOpenSlots(
       if (opts.period === "afternoon" && start < noon) continue;
       if (opts.excludeJobId && jobs?.some(j => j.id === opts.excludeJobId && new Date(j.scheduled_start).getTime() === +start)) continue;
       if (start < earliest) continue;
+      if (opts.after && +start <= Date.parse(opts.after)) continue;
+      if (opts.before && +start >= Date.parse(opts.before)) continue;
       if (busy.some(([bs, be]) => start < be && end > bs)) continue;
       slots.push({
         start: start.toISOString(),
@@ -74,7 +76,7 @@ export async function findOpenSlots(
         label: formatInTimeZone(start, tz, "EEE MMM d, h:mm a"),
       });
       // Spread offers out: at most one slot per day keeps the choice simple for customers.
-      break;
+      if (opts.onePerDay !== false) break;
     }
   }
   return slots;
