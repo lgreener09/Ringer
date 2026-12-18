@@ -79,6 +79,11 @@ export default async function JobDetail({
         </div>
       </div>
 
+      {job.urgency === "emergency" && job.status === "new" && !ctx.company.is_demo && (
+        <div role="alert" className="alert-box err">
+          Emergency request. Confirm directly with the on-call team before promising a visit.
+        </div>
+      )}
       {sp.saved && !sp.error && !closed && job.scheduled_start && job.scheduled_end ?
         <div role="status" className="alert-box info">
           <strong>Saved in Ringer.</strong>{" "}
@@ -93,7 +98,7 @@ export default async function JobDetail({
         </div>
       )}
       {sp.sms === "accepted" && <div className="alert-box ok" role="status">Assignment saved. Twilio accepted the text. Delivery is unconfirmed.</div>}
-      {sp.sms === "failed" && <div className="alert-box err" role="alert">Assignment saved. Could not confirm the text. Check Twilio before retrying.</div>}
+      {(sp.sms === "failed" || sp.sms === "unknown") && <div className="alert-box err" role="alert">Assignment saved. Could not confirm the text. Check Twilio before retrying.</div>}
       {sp.sms === "unconfigured" && <div className="alert-box info">Assignment saved. Texting is not configured.</div>}
 
       <div className="grid-3">
@@ -192,6 +197,10 @@ export default async function JobDetail({
                   <div key={i} className="msg out">
                     <div className="msg-head">{TEXT_LABEL[t.kind] ?? t.kind} · {fmtWhen(t.created_at, tz)}</div>
                     <div className="small">{t.body}</div>
+                    <strong>{t.send_state === "accepted" ? "Accepted by Twilio · delivery unconfirmed"
+                      : t.send_state === "failed" ? "Send failed"
+                      : t.send_state === "pending" ? "Pending · verify before retrying"
+                      : "Status unknown · check Twilio"}</strong>
                   </div>
                 ))}
               </div>

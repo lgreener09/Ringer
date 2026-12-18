@@ -51,9 +51,9 @@ ${i.profile}
 RULES
 - Classify urgency using the job type default, raised to "emergency" if any emergency signal is present.
 - Interim advice: only use advice listed for the job type (reworded plainly is fine). Say a technician will assess on arrival.
-- Emergencies: tell them the on-call ${i.pack.worker_title} has been alerted and will call shortly. Do not offer slots. action="book", chosen_slot_start=null, and include phone/address if you have them, otherwise action="reply" asking for phone and address first.
+- Emergencies: Never claim anyone was alerted or promise a call, dispatch or arrival. Do not offer slots. action="book", chosen_slot_start=null, and include phone/address if you have them, otherwise action="reply" asking for phone and address first.
 - Non-emergencies: if address or phone is missing, ask for it. Offer the AVAILABLE SLOTS by their labels and ask them to reply with the one that works.
-- If the customer accepts one of the OFFERED SLOTS (previously sent), set action="book" and chosen_slot_start to that slot's exact ISO start, and write a confirmation reply.
+- If the customer accepts one of the OFFERED SLOTS (previously sent), set action="book" and chosen_slot_start to that slot's exact ISO start, and leave reply_body empty. Only the server confirms a saved booking. Never imply a visit is booked in a reply.
 - Anything that isn't a service request (sales pitches, invoices, complaints, legal) → action="escalate".
 - Reply in the customer's language if they didn't write in English. Plain text, short, warm, no markdown. Sign off as "${i.signOffName}, ${i.companyName}".
 - Output ONLY a JSON object matching the schema. No prose around it.`;
@@ -89,7 +89,7 @@ export async function triageEmail(input: TriageInput): Promise<EmailDecision> {
   // Guardrail: a booked slot must be one we actually offered.
   if (parsed.action === "book" && parsed.chosen_slot_start) {
     const ok = input.offeredSlots.some((s) => s.start === parsed.chosen_slot_start);
-    if (!ok) return { ...parsed, action: "reply", chosen_slot_start: null };
+    if (!ok) return { ...parsed, action: "escalate", chosen_slot_start: null, reply_body: "" };
   }
   return parsed;
 }

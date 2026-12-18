@@ -148,7 +148,7 @@ export async function createJobFromIntake(company: CompanyRow, intake: Intake) {
   syncAfter(company.id, job.id);
   const result = { jobId: job.id as string, jobTypeLabel: jobType.label, start: start?.toISOString() ?? null };
   // Keep simulated calls in the dashboard without paging a real crew or owner.
-  if (company.is_demo && intake.source === "call") return result;
+  if (company.is_demo) return result;
 
   const card = {
     id: job.id as string,
@@ -167,7 +167,14 @@ export async function createJobFromIntake(company: CompanyRow, intake: Intake) {
   // Plans without crew job cards send everything to the owner's/on-call phone.
   const crewCards = getPlan(company.plan).features.jobCardsToCrew;
   if (intake.urgency === "emergency" || !crewCards) {
-    await sendJobCard(company.oncall_phone ?? company.owner_phone ?? worker?.phone, card);
+    const target = company.oncall_phone || company.owner_phone || worker?.phone;
+    const alert = await sendJobCard(target, card);
+    if (intake.urgency === "emergency" && alert !== "accepted") {
+      console.error("Emergency alert unconfirmed", job.id, alert);
+      if (company.owner_phone && company.owner_phone !== target) {
+        await sendJobCard(company.owner_phone, card);
+      }
+    }
   } else {
     await sendJobCard(worker?.phone ?? company.oncall_phone, card);
   }
@@ -186,8 +193,12 @@ export async function createJobFromIntake(company: CompanyRow, intake: Intake) {
     customerName: intake.customerName ?? null,
     customerPhone: intake.customerPhone ?? null,
   };
-  if (start) await sendCustomerText(company, "confirmation", textJob);
-  else if (intake.urgency === "emergency") await sendCustomerText(company, "emergency_ack", textJob);
+  try {
+    if (start) await sendCustomerText(company, "confirmation", textJob);
+    else if (intake.urgency === "emergency") await sendCustomerText(company, "emergency_ack", textJob);
+  } catch {
+    console.error("Customer notification unavailable after job save", job.id);
+  }
 
   return result;
 }

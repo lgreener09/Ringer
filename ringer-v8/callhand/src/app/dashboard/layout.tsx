@@ -29,6 +29,7 @@ export default async function DashboardLayout({ children }: { children: React.Re
         </Link>
         <div className="side-shop">
           <strong>{company.name}</strong>
+          {ctx.multiple && <Link href="/choose-shop" style={{color:"inherit"}}>Switch shop</Link>}
           {getPlan(company.plan).name} plan
         </div>
         <Nav callbacks={callbacks} emails={attention.length} />

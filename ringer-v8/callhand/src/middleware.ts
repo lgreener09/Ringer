@@ -51,5 +51,5 @@ export async function middleware(req: NextRequest) {
 }
 
 export const config = {
-  matcher: ["/", "/auth/callback", "/auth/confirm", "/dashboard/:path*", "/onboarding/:path*", "/login"],
+  matcher: ["/", "/auth/callback", "/auth/confirm", "/dashboard/:path*", "/onboarding/:path*", "/choose-shop", "/login"],
 };

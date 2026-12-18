@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 import { supabaseAdmin } from "@/lib/supabase/admin";
 import { slugFromRecipient, sendEmail, inboundAddress } from "@/lib/email";
 import { triageEmail } from "@/lib/ai/triage";
-import { findOpenSlots, isSlotFree, type Slot } from "@/lib/scheduling";
+import { findOpenSlots, formatLocal, voiceSlotAvailable, type Slot } from "@/lib/scheduling";
 import { createJobFromIntake, upsertCustomer, type CompanyRow } from "@/lib/jobs";
 import { getTradePack, getJobType } from "@/lib/trade-packs";
 import { sendOwnerSummary } from "@/lib/notify";
@@ -147,11 +147,18 @@ export async function POST(req: Request) {
   }
 
   let jobId: string | null = null;
+  const emergency = decision.urgency === "emergency";
+  let reply = emergency
+    ? "We received your email. No visit or callback is confirmed. If you need immediate help, contact a service provider directly. Please include your phone number and service address."
+    : decision.reply_body;
+  if (decision.action !== "book" && decision.chosen_slot_start) return review();
   if (decision.action === "book") {
     const jobType = getJobType(pack, decision.job_type);
     // Re-check the chosen slot is still free before booking (someone may have called in meanwhile).
     const slotStart = decision.urgency === "emergency" ? null : decision.chosen_slot_start;
-    if (slotStart && !(await isSlotFree(company.id, slotStart, jobType.duration_minutes).catch(() => false))) {
+    if (!emergency && (!slotStart || !decision.address?.trim() || !decision.customer_phone?.trim()
+        || !offeredSlots.some(slot => slot.start === slotStart)
+        || !(await voiceSlotAvailable(company, slotStart, jobType.duration_minutes).catch(() => false)))) {
       return review();
     }
     if (slotStart || decision.urgency === "emergency") {
@@ -167,13 +174,16 @@ export async function POST(req: Request) {
         slotStart,
         interimAdvice: decision.interim_advice,
       }).catch(() => null);
-      if (!created) return review();
+      if (!created?.jobId || created.start !== slotStart) return review();
+      reply = created.start
+        ? `Your service appointment is booked for ${formatLocal(created.start, company.timezone)} (${company.timezone}).`
+        : "We recorded your emergency request. Dispatch, arrival and a callback are unconfirmed. If you need immediate help, contact a service provider directly.";
       jobId = created.jobId;
     }
   }
 
   // Automatic replies say plainly that they came from the AI receptionist.
-  const replyBody = `${decision.reply_body}\n\n--\nSent by ${company.name}'s AI receptionist. Reply to this email and our team will see it.`;
+  const replyBody = `${reply}\n\n--\nSent by ${company.name}'s AI receptionist. Reply to this email and our team will see it.`;
 
   const messageId = await sendEmail({
     fromName: company.reply_from_name ?? company.name,
@@ -183,7 +193,12 @@ export async function POST(req: Request) {
     subject: mail.Subject?.toLowerCase().startsWith("re:") ? mail.Subject : `Re: ${mail.Subject ?? "Your service request"}`,
     body: replyBody,
     inReplyTo: mail.MessageID ?? null,
-  });
+  }).catch(() => null);
+  if (!messageId) {
+    await db.from("email_threads").update({status:"needs_human", job_id:jobId})
+      .eq("company_id",company.id).eq("id",thread.id);
+    return NextResponse.json({ok:true, escalated:true, jobId});
+  }
 
   await db.from("email_messages").insert({
     thread_id: thread.id,
@@ -199,9 +214,9 @@ export async function POST(req: Request) {
   await db
     .from("email_threads")
     .update({
-      status: jobId ? "booked" : "open",
+      status: emergency ? "needs_human" : jobId ? "booked" : "open",
       job_id: jobId,
-      offered_slots: jobId ? [] : (freshSlots ?? []),
+      offered_slots: jobId || emergency ? [] : (freshSlots ?? []),
       updated_at: new Date().toISOString(),
     })
     .eq("id", thread.id);

@@ -63,6 +63,8 @@ async function syncSubscription(sub: Stripe.Subscription, companyIdHint: string 
   if (periodStart) patch.current_period_start = new Date(periodStart * 1000).toISOString();
 
   const q = db.from("companies").update(patch);
-  const { error } = companyId ? await q.eq("id", companyId) : await q.eq("stripe_customer_id", customerId);
-  if (error) console.error("Failed to sync subscription", sub.id, error);
+  const scoped = companyId ? q.eq("id", companyId) : q.eq("stripe_customer_id", customerId);
+  const { data, error } = await scoped.select("id").single();
+  // Let Stripe retry if persistence failed, including missing customer mappings.
+  if (error || !data) throw new Error("Subscription update was not saved");
 }

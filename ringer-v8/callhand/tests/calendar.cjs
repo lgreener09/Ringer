@@ -53,7 +53,7 @@ test("recurrences expanded, all pages read, free and cancelled events skipped",a
       : {items:[entry,{id:"day",start:{date:"2026-12-19"},end:{date:"2026-12-20"}}]})})};
   };
   const {calendarBusy,intervals}=load("google/busy",{access:async()=>"token",google,fromZonedTime:s=>new Date(s+"Z")},"calendarBusy,intervals");
-  const result=await calendarBusy("a",new Date(),new Date());
+  const result=await calendarBusy("a",new Date("2026-12-16T00:00:00Z"),new Date("2026-12-21T00:00:00Z"));
   assert.equal(result.length,2);
   assert.equal(result[1][1]-result[1][0],86400000);
   assert.deepEqual(intervals([entry],"UTC","external"),[]);
@@ -61,14 +61,14 @@ test("recurrences expanded, all pages read, free and cancelled events skipped",a
 test("provider failures do not become available slots or successful writes",async()=>{
   const deps={access:async()=>"token",google:async()=>({ok:false,status:503})};
   const {calendarBusy}=load("google/busy",deps,"calendarBusy");
-  await assert.rejects(calendarBusy("a",new Date(),new Date()));
+  await assert.rejects(calendarBusy("a",new Date("2026-12-16T00:00:00Z"),new Date("2026-12-21T00:00:00Z")));
   const {publish}=load("google/sync",deps,"publish");
   await assert.rejects(publish("test","event",job));
   await assert.rejects(publish("test","event",null));
 });
 test("unconnected shops skip Google, connected busy interval blocks a booking",async()=>{
   const {calendarBusy}=load("google/busy",{access:async()=>null},"calendarBusy");
-  assert.deepEqual(await calendarBusy("shop",new Date(),new Date()),[]);
+  assert.deepEqual(await calendarBusy("shop",new Date("2026-12-16T00:00:00Z"),new Date("2026-12-21T00:00:00Z")),[]);
   const start=Date.now()+86400000;
   const query={select(){return this},eq(){return this},in(){return this},lt(){return this},gt(){return {count:0}}};
   const {isSlotFree}=load("scheduling",{supabaseAdmin:()=>({from:()=>query}),addMinutes:(d,n)=>new Date(+d+n*60000),

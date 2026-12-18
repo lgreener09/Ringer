@@ -10,6 +10,12 @@ begin
   insert into companies(id,name,slug) values(shop,'Calendar test',shop::text);
   insert into jobs(id,company_id,source,status,urgency,summary,scheduled_start,scheduled_end)
     values(visit,shop,'manual','scheduled','routine','Example',t,t+interval '1 hour');
+  begin
+    insert into jobs(company_id,source,status,urgency,summary,scheduled_start,scheduled_end)
+      values(shop,'manual','scheduled','routine','Partial overlap',t+interval '30 minutes',t+interval '90 minutes');
+    raise exception 'Overlap allowed without Google';
+  exception when exclusion_violation then null;
+  end;
   insert into google_connections(company_id,credential) values(shop,'placeholder');
   select event_id into strict original from google_job_sync where job_id=visit and pending;
   begin

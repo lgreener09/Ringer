@@ -1,5 +1,5 @@
 import { supabaseAdmin } from "@/lib/supabase/admin";
-import { sendSms, smsConfigured } from "@/lib/notify";
+import { submitSms, smsConfigured } from "@/lib/notify";
 import { formatLocal } from "@/lib/scheduling";
 import { getPlan } from "@/lib/plans";
 
@@ -105,13 +105,13 @@ export async function sendCustomerText(c: TextCompany, kind: CustomerTextKind, j
   // Missed-call text-back: at most one per number per 24 hours.
   if (kind === "missed_call") {
     const since = new Date(Date.now() - 24 * 3600_000).toISOString();
-    const { count } = await db
+    const { count, error } = await db
       .from("customer_texts")
       .select("id", { count: "exact", head: true })
       .eq("company_id", c.id)
-      .eq("to_number", to)
+      .neq("send_state", "failed").eq("to_number", to)
       .gte("created_at", since);
-    if ((count ?? 0) > 0) return false;
+    if (error || (count ?? 0) > 0) return false;
   }
 
   // Has this number had a text from this shop before? If not, include the opt-out line.
@@ -119,20 +119,31 @@ export async function sendCustomerText(c: TextCompany, kind: CustomerTextKind, j
     .from("customer_texts")
     .select("id", { count: "exact", head: true })
     .eq("company_id", c.id)
-    .eq("to_number", to);
+    .neq("send_state", "failed").eq("to_number", to);
   const body = textBody(c, kind, job ?? undefined, (prior ?? 0) === 0);
 
   // Insert first: the unique index stops duplicates even if two requests race.
   const aboutStart = kind === "confirmation" || kind === "reminder" ? job?.scheduled_start ?? null : null;
-  const { error } = await db.from("customer_texts").insert({
-    company_id: c.id,
-    job_id: job?.id ?? null,
-    to_number: to,
-    kind,
-    about_start: aboutStart,
-    body,
-  });
-  if (error) return false; // already sent
+  const attempt = { company_id: c.id, job_id: job?.id ?? null, to_number: to,
+    kind, about_start: aboutStart, body, send_state: "pending" };
+  const claim = await db.from("customer_texts").insert(attempt).select("id").single();
+  let id = claim.data?.id;
+  if (claim.error?.code === "23505" && job) {
+    // Only one competing retry can change failed to pending for this exact visit.
+    let retry = db.from("customer_texts")
+      .update({ send_state: "pending", provider_sid: null, body, created_at: new Date().toISOString() })
+      .eq("company_id", c.id).eq("job_id", job.id).eq("kind", kind)
+      .eq("to_number", to).eq("send_state", "failed");
+    retry = aboutStart ? retry.eq("about_start", aboutStart) : retry.is("about_start", null);
+    const reclaimed = await retry.select("id").maybeSingle();
+    id = reclaimed.data?.id;
+  }
+  if (!id) return false;
 
-  return (await sendSms(to, body)) === "accepted";
+  const receipt = await submitSms(to, body);
+  const state = receipt.state === "unconfigured" ? "failed" : receipt.state;
+  const saved = await db.from("customer_texts").update({ send_state: state, provider_sid: receipt.sid ?? null })
+    .eq("company_id", c.id).eq("id", id).eq("send_state", "pending").select("id").single();
+  if (saved.error) console.error("Check SMS receipt for attempt", id);
+  return state === "accepted";
 }

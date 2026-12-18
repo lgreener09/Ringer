@@ -17,6 +17,7 @@ const STATUS_LABEL: Record<string, string> = {
 export default async function Billing({ searchParams }: { searchParams: Promise<{ success?: string }> }) {
   const sp = await searchParams;
   const ctx = await getCtx();
+  if (!ctx.preview && ctx.role !== "owner") return <p>Only the shop owner can manage billing.</p>;
   const { company } = ctx;
   const plan = getPlan(company.plan);
   const usage = await getUsage(ctx);

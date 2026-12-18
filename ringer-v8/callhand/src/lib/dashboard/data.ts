@@ -21,8 +21,8 @@ export function isPreview(): boolean {
 
 export async function getCtx(): Promise<Ctx> {
   if (isPreview()) return { company: PREVIEW_COMPANY, preview: true };
-  const { company } = await requireCompany();
-  return { company: company as Company, preview: false };
+  const { company, role, multiple } = await requireCompany();
+  return { company: company as Company, role, multiple, preview: false };
 }
 
 const JOB_SELECT =
@@ -63,7 +63,7 @@ export async function listJobs(ctx: Ctx, tab: JobTab, q?: string): Promise<Job[]
   }
 
   const supabase = await supabaseServer();
-  let req = supabase.from("jobs").select(JOB_SELECT).limit(200);
+  let req = supabase.from("jobs").select(JOB_SELECT).eq("company_id", ctx.company.id).eq("customer.company_id", ctx.company.id).eq("worker.company_id", ctx.company.id).limit(200);
   if (tab === "open") req = req.in("status", ["new", "scheduled", "dispatched"]);
   if (tab === "done") req = req.in("status", ["done", "cancelled"]);
   if (tab === "today") req = req.gte("scheduled_start", start.toISOString()).lt("scheduled_start", end.toISOString());
@@ -92,15 +92,15 @@ export async function getJob(ctx: Ctx, id: string): Promise<{ job: Job; calls: C
     return { job, calls: d.calls.filter((c) => c.job_id === id), threads: d.threads.filter((t) => t.job_id === id), texts: d.texts.filter((t) => t.job_id === id) };
   }
   const supabase = await supabaseServer();
-  const { data: job } = await supabase.from("jobs").select(JOB_SELECT).eq("id", id).maybeSingle();
+  const { data: job } = await supabase.from("jobs").select(JOB_SELECT).eq("company_id", ctx.company.id).eq("customer.company_id", ctx.company.id).eq("worker.company_id", ctx.company.id).eq("id", id).maybeSingle();
   if (!job) return null;
   const [{ data: calls }, { data: threads }, { data: texts }] = await Promise.all([
-    supabase.from("calls").select("*").eq("job_id", id).order("created_at"),
+    supabase.from("calls").select("*").eq("company_id", ctx.company.id).eq("job_id", id).order("created_at"),
     supabase
       .from("email_threads")
-      .select("id, subject, status, job_id, updated_at, customer:customers(id, name, phone, email), messages:email_messages(direction, from_email, body, created_at)")
+      .select("id, subject, status, job_id, updated_at, customer:customers(id, name, phone, email), messages:email_messages(direction, from_email, body, created_at)").eq("company_id", ctx.company.id).eq("customer.company_id", ctx.company.id).eq("messages.company_id", ctx.company.id)
       .eq("job_id", id),
-    supabase.from("customer_texts").select("kind, body, created_at").eq("job_id", id).order("created_at"),
+    supabase.from("customer_texts").select("kind, body, created_at, send_state").eq("company_id", ctx.company.id).eq("job_id", id).order("created_at"),
   ]);
   return {
     job: job as unknown as Job,
@@ -120,7 +120,7 @@ export async function listCalls(ctx: Ctx, filter: "all" | "jobs" | "messages"): 
     calls = previewData().calls;
   } else {
     const supabase = await supabaseServer();
-    const { data } = await supabase.from("calls").select("*").order("created_at", { ascending: false }).limit(200);
+    const { data } = await supabase.from("calls").select("*").eq("company_id", ctx.company.id).order("created_at", { ascending: false }).limit(200);
     calls = (data ?? []) as Call[];
   }
   if (filter === "jobs") return calls.filter((c) => c.job_id);
@@ -136,7 +136,7 @@ export async function listThreads(ctx: Ctx, filter: "attention" | "all"): Promis
     const supabase = await supabaseServer();
     const { data } = await supabase
       .from("email_threads")
-      .select("id, subject, status, job_id, updated_at, customer:customers(id, name, phone, email), messages:email_messages(direction, from_email, body, created_at)")
+      .select("id, subject, status, job_id, updated_at, customer:customers(id, name, phone, email), messages:email_messages(direction, from_email, body, created_at)").eq("company_id", ctx.company.id).eq("customer.company_id", ctx.company.id).eq("messages.company_id", ctx.company.id)
       .order("updated_at", { ascending: false })
       .limit(200);
     threads = ((data ?? []) as unknown as Thread[]).map(sortMessages);
@@ -150,7 +150,7 @@ export async function getThread(ctx: Ctx, id: string): Promise<Thread | null> {
   const supabase = await supabaseServer();
   const { data } = await supabase
     .from("email_threads")
-    .select("id, subject, status, job_id, updated_at, customer:customers(id, name, phone, email), messages:email_messages(direction, from_email, body, created_at)")
+    .select("id, subject, status, job_id, updated_at, customer:customers(id, name, phone, email), messages:email_messages(direction, from_email, body, created_at)").eq("company_id", ctx.company.id).eq("customer.company_id", ctx.company.id).eq("messages.company_id", ctx.company.id)
     .eq("id", id)
     .maybeSingle();
   return data ? sortMessages(data as unknown as Thread) : null;
@@ -163,7 +163,7 @@ export async function listCustomers(ctx: Ctx, q?: string): Promise<CustomerSumma
     rows = previewData().customers;
   } else {
     const supabase = await supabaseServer();
-    let req = supabase.from("customers").select("id, name, phone, email, created_at, jobs(created_at)").limit(500);
+    let req = supabase.from("customers").select("id, name, phone, email, created_at, jobs(created_at)").eq("company_id", ctx.company.id).eq("jobs.company_id", ctx.company.id).limit(500);
     if (query) req = req.or(`name.ilike.%${query}%,phone.ilike.%${query}%,email.ilike.%${query}%`);
     const { data } = await req.order("created_at", { ascending: false });
     rows = (data ?? []).map((c) => {
@@ -191,16 +191,16 @@ export async function getCustomer(ctx: Ctx, id: string): Promise<{ customer: Cus
     };
   }
   const supabase = await supabaseServer();
-  const { data: c } = await supabase.from("customers").select("id, name, phone, email, created_at").eq("id", id).maybeSingle();
+  const { data: c } = await supabase.from("customers").select("id, name, phone, email, created_at").eq("company_id", ctx.company.id).eq("id", id).maybeSingle();
   if (!c) return null;
   const [{ data: jobs }, { data: threads }, { data: calls }] = await Promise.all([
-    supabase.from("jobs").select(JOB_SELECT).eq("customer_id", id).order("created_at", { ascending: false }),
+    supabase.from("jobs").select(JOB_SELECT).eq("company_id", ctx.company.id).eq("customer.company_id", ctx.company.id).eq("worker.company_id", ctx.company.id).eq("customer_id", id).order("created_at", { ascending: false }),
     supabase
       .from("email_threads")
-      .select("id, subject, status, job_id, updated_at, customer:customers(id, name, phone, email), messages:email_messages(direction, from_email, body, created_at)")
+      .select("id, subject, status, job_id, updated_at, customer:customers(id, name, phone, email), messages:email_messages(direction, from_email, body, created_at)").eq("company_id", ctx.company.id).eq("customer.company_id", ctx.company.id).eq("messages.company_id", ctx.company.id)
       .eq("customer_id", id),
     c.phone
-      ? supabase.from("calls").select("*").eq("from_number", c.phone).order("created_at", { ascending: false })
+      ? supabase.from("calls").select("*").eq("company_id", ctx.company.id).eq("from_number", c.phone).order("created_at", { ascending: false })
       : Promise.resolve({ data: [] as Call[] }),
   ]);
   const jobList = (jobs ?? []) as unknown as Job[];
@@ -215,7 +215,7 @@ export async function getCustomer(ctx: Ctx, id: string): Promise<{ customer: Cus
 export async function listWorkers(ctx: Ctx, includeInactive = true): Promise<WorkerRef[]> {
   if (ctx.preview) return PREVIEW_WORKERS;
   const supabase = await supabaseServer();
-  let req = supabase.from("workers").select("id, name, phone, active").order("created_at");
+  let req = supabase.from("workers").select("id, name, phone, active").eq("company_id", ctx.company.id).order("created_at");
   if (!includeInactive) req = req.eq("active", true);
   const { data } = await req;
   return (data ?? []) as WorkerRef[];

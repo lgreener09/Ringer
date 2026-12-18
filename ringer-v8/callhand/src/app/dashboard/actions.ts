@@ -62,7 +62,7 @@ export async function setJobStatus(fd: FormData) {
   let submitted = false;
   if (!ctx.company.is_demo && (status === "dispatched" || status === "done")) {
     try {
-      const j = await jobForText(id);
+      const j = await jobForText(id, ctx.company.id);
       if (j) submitted = await sendCustomerText(ctx.company, status === "dispatched" ? "on_the_way" : "review_request", j);
     } catch {
       console.error("Customer text unavailable after job status update");
@@ -74,11 +74,11 @@ export async function setJobStatus(fd: FormData) {
 }
 
 /** Job details needed for a customer text, read through RLS. */
-async function jobForText(id: string) {
+async function jobForText(id: string, companyId: string) {
   const supabase = await supabaseServer();
   const { data } = await supabase
     .from("jobs")
-    .select("id, scheduled_start, address, customer:customers(name, phone), worker:workers(name)")
+    .select("id, scheduled_start, address, customer:customers(name, phone), worker:workers(name)").eq("company_id", companyId)
     .eq("id", id)
     .maybeSingle();
   if (!data) return null;
@@ -174,7 +174,7 @@ export async function rescheduleJob(fd: FormData) {
     .eq("company_id",ctx.company.id).eq("status",job.status).eq("id",id).select("id").maybeSingle();
   if (saved.error || !saved.data) redirect(back+"?error=Job changed or time unavailable");
   syncAfter(ctx.company.id,id);
-  const j = await jobForText(id);
+  const j = await jobForText(id, ctx.company.id);
   if (j) await sendCustomerText(ctx.company, "confirmation", j);
   revalidatePath("/dashboard", "layout");
   redirect(`${back}?saved=1`);
@@ -226,7 +226,7 @@ export async function replyToThread(fd: FormData) {
   // Read through RLS first so a user can only reply to their own company's threads.
   const { data: thread } = await supabase
     .from("email_threads")
-    .select("id, subject, customer:customers(email)")
+    .select("id, subject, customer:customers(email)").eq("company_id", ctx.company.id)
     .eq("id", id)
     .maybeSingle();
   const to = (thread as unknown as { customer: { email: string | null } | null } | null)?.customer?.email;
@@ -253,7 +253,7 @@ export async function replyToThread(fd: FormData) {
     body,
     provider_message_id: messageId,
   });
-  await supabase.from("email_threads").update({ status: "closed", updated_at: new Date().toISOString() }).eq("id", id);
+  await supabase.from("email_threads").update({ status: "closed", updated_at: new Date().toISOString() }).eq("company_id", ctx.company.id).eq("id", id);
   revalidatePath("/dashboard", "layout");
   redirect(`${back}?saved=1`);
 }
@@ -266,7 +266,7 @@ export async function setThreadStatus(fd: FormData) {
   const status = str(fd, "status");
   if (!["open", "closed", "needs_human"].includes(status)) return;
   const supabase = await supabaseServer();
-  await supabase.from("email_threads").update({ status, updated_at: new Date().toISOString() }).eq("id", id);
+  await supabase.from("email_threads").update({ status, updated_at: new Date().toISOString() }).eq("company_id", ctx.company.id).eq("id", id);
   revalidatePath("/dashboard", "layout");
   redirect(`${back}?saved=1`);
 }
@@ -303,7 +303,7 @@ export async function addWorker(fd: FormData) {
 
   const supabase = await supabaseServer();
   const max = getPlan(ctx.company.plan).maxWorkers;
-  const { count } = await supabase.from("workers").select("id", { count: "exact", head: true }).eq("active", true);
+  const { count } = await supabase.from("workers").select("id", { count: "exact", head: true }).eq("company_id", ctx.company.id).eq("active", true);
   if (max !== null && (count ?? 0) >= max) redirect(`/dashboard/crew?limit=${max}`);
   const { data: existing, error } = await supabase.from("workers").select("phone").eq("company_id", ctx.company.id);
   if (error) redirect("/dashboard/crew?error=Could not check the crew list.");
@@ -324,10 +324,10 @@ export async function setWorkerActive(fd: FormData) {
   const supabase = await supabaseServer();
   if (active) {
     const max = getPlan(ctx.company.plan).maxWorkers;
-    const { count } = await supabase.from("workers").select("id", { count: "exact", head: true }).eq("active", true);
+    const { count } = await supabase.from("workers").select("id", { count: "exact", head: true }).eq("company_id", ctx.company.id).eq("active", true);
     if (max !== null && (count ?? 0) >= max) redirect(`/dashboard/crew?limit=${max}`);
   }
-  await supabase.from("workers").update({ active }).eq("id", id);
+  await supabase.from("workers").update({ active }).eq("company_id", ctx.company.id).eq("id", id);
   revalidatePath("/dashboard", "layout");
   redirect("/dashboard/crew?saved=1");
 }

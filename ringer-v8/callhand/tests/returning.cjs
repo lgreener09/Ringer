@@ -38,6 +38,7 @@ function fixture() {
   }};
   const deps = {syncAfter:()=>{}, ...identity, shopCalendar, supabaseAdmin:()=>db, getPlan:()=>({features:{booking:true}}),
     getTradePack:()=>({}),getJobType:()=>({label:"Drain"}),formatLocal:t=>t,
+    voiceSlotAvailable:async(_,iso)=>iso===slot,
     findOpenSlots:async()=>[{start:slot,label:"Friday 10 AM"}]};
   const {manageVisit}=load("voice/returning",deps,"manageVisit");
   const {upsertCustomer}=load("jobs",deps,"upsertCustomer");

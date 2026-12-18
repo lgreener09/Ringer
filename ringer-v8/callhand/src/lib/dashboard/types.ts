@@ -114,12 +114,15 @@ export interface Usage {
 }
 
 export interface CustomerText {
+  send_state?: string;
   kind: string;
   body: string;
   created_at: string;
 }
 
 export interface Ctx {
+  role?: string;
+  multiple?: boolean;
   company: Company;
   preview: boolean;
 }

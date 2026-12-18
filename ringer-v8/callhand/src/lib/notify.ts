@@ -12,17 +12,25 @@ export function smsConfigured() {
   return Boolean(process.env.TWILIO_ACCOUNT_SID && process.env.TWILIO_AUTH_TOKEN && process.env.TWILIO_SMS_FROM);
 }
 
-export async function sendSms(to: string, body: string): Promise<"accepted" | "failed" | "unconfigured"> {
-  if (!to) return "failed";
-  if (!smsConfigured()) return "unconfigured";
+type Receipt = { state: "accepted" | "failed" | "unknown" | "unconfigured"; sid?: string };
+
+export async function submitSms(to: string, body: string): Promise<Receipt> {
+  if (!to) return { state: "failed" };
+  if (!smsConfigured()) return { state: "unconfigured" };
   try {
     const message = await tw().messages.create({ from: env("TWILIO_SMS_FROM"), to, body });
-    return ["failed", "undelivered", "canceled"].includes(message.status) ? "failed" : "accepted";
+    const failed = ["failed", "undelivered", "canceled"].includes(message.status);
+    return { state: failed ? "failed" : "accepted", sid: message.sid };
   } catch (err) {
-    // A failed text must never break call handling; log and move on.
+    const status = (err as { status?: number } | null)?.status;
+    // Timeouts and server errors can happen after acceptance. Do not resend blindly.
     console.error("SMS request failed", (err as { code?: number } | null)?.code);
-    return "failed";
+    return { state: status && status >= 400 && status < 500 && status !== 408 ? "failed" : "unknown" };
   }
+}
+
+export async function sendSms(to: string, body: string) {
+  return (await submitSms(to, body)).state;
 }
 
 export function mapsLink(address: string): string {

@@ -6,7 +6,8 @@ import { PLANS, type PlanId } from "@/lib/plans";
 
 /** Form POST from the billing page: starts Stripe Checkout for the chosen plan. */
 export async function POST(req: Request) {
-  const { company, userId } = await requireCompany();
+  const { role, company, userId } = await requireCompany();
+  if (role !== "owner") return NextResponse.json({ error: "Shop owner required" }, { status: 403 });
   const form = await req.formData();
   const plan = String(form.get("plan") ?? "") as PlanId;
   if (!PLANS[plan]) return NextResponse.json({ error: "unknown plan" }, { status: 400 });

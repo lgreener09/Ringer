@@ -59,26 +59,28 @@ export interface CurrentCompany {
   weekly_report?: boolean | null;
 }
 
-/** Signed-in user's company, or redirect to login/onboarding. V1: one company per user. */
-export async function requireCompany(): Promise<{ company: CurrentCompany; userId: string }> {
+/** Resolve the selection against current memberships on every request. */
+export async function requireCompany(): Promise<{ company: CurrentCompany; userId: string; role: string; multiple: boolean }> {
   const supabase = await supabaseServer();
   const { data: auth } = await supabase.auth.getUser();
   if (!auth.user) redirect("/login");
 
-  const { data: membership } = await supabase
+  const { data: choices, error: membershipError } = await supabase
     .from("company_members")
-    .select("company_id")
-    .eq("user_id", auth.user.id)
-    .limit(1)
-    .maybeSingle();
-  if (!membership) redirect("/onboarding");
+    .select("company_id,role")
+    .eq("user_id", auth.user.id);
+  if (membershipError) throw new Error("Cannot check shop access");
+  if (!choices?.length) redirect("/onboarding");
+  const selected = (await cookies()).get("ringer-shop")?.value;
+  const membership = choices.length === 1 ? choices[0] : choices.find(m => m.company_id === selected);
+  if (!membership) redirect("/choose-shop");
 
   const { data: company, error } = await supabase
     .from("companies")
     .select("*")
     .eq("id", membership.company_id)
     .single();
-  if (error || !company) redirect("/onboarding");
+  if (error || !company) throw new Error("Cannot load shop");
 
-  return { company: company as CurrentCompany, userId: auth.user.id };
+  return { company: company as CurrentCompany, userId: auth.user.id, role: membership.role, multiple: choices.length > 1 };
 }
