@@ -43,7 +43,9 @@ export async function findOpenSlots(
     .gte("scheduled_end", now.toISOString())
     .lte("scheduled_start", horizon.toISOString());
 
-  if (error && opts.excludeJobId) throw error;
+  // Never advertise availability when the booking database cannot be read.
+  // Failing open here can double-book a customer.
+  if (error) throw error;
   const busy = (jobs ?? [])
     .filter((j) => (!opts.excludeJobId || j.id !== opts.excludeJobId) && j.scheduled_start && j.scheduled_end)
     .map((j) => [new Date(j.scheduled_start as string), new Date(j.scheduled_end as string)] as const);
@@ -86,14 +88,16 @@ export async function findOpenSlots(
 export async function isSlotFree(companyId: string, startIso: string, durationMinutes: number): Promise<boolean> {
   const start = new Date(startIso);
   const end = addMinutes(start, durationMinutes);
-  const { count } = await supabaseAdmin()
+  if (!Number.isFinite(start.getTime()) || !Number.isFinite(durationMinutes) || durationMinutes <= 0) return false;
+  const { count, error } = await supabaseAdmin()
     .from("jobs")
     .select("id", { count: "exact", head: true })
     .eq("company_id", companyId)
     .in("status", ["scheduled", "dispatched"])
     .lt("scheduled_start", end.toISOString())
     .gt("scheduled_end", start.toISOString());
-  return (count ?? 0) === 0 && start > new Date();
+  // A failed count query must not be interpreted as an empty calendar.
+  return !error && count !== null && count !== undefined && count === 0 && start > new Date();
 }
 
 export function formatLocal(iso: string, tz: string): string {
