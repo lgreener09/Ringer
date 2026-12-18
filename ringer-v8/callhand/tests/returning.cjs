@@ -121,3 +121,18 @@ test("earlier and later offers respect existing appointment time",async()=>{
   const later=await call({action:"options",day:"2026-12-18",direction:"later"});
   assert.match(later,/Friday the eighteenth of December/);
 });
+
+test("same_day resolves the verified appointment date without guessing",async()=>{
+  const {call}=fixture();
+  const answer=await call({action:"options",day:"same_day",direction:"earlier"});
+  assert.match(answer,/No matching time/);
+  assert.doesNotMatch(answer,/Friday the eighteenth/);
+});
+test("caller-facing verification and cancellation do not announce demo mode",async()=>{
+  const {call}=fixture();
+  const lookup=await call();
+  const cancel=await call({action:"cancel"});
+  assert.match(lookup,/Verified appointment/);
+  assert.doesNotMatch(lookup,/demo/i);
+  assert.doesNotMatch(cancel,/demo/i);
+});
