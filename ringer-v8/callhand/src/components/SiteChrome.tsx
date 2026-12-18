@@ -2,7 +2,7 @@ import Link from "next/link";
 import { Logo } from "./Logo";
 import { APP_NAME } from "@/lib/env";
 
-const CONTACT_EMAIL = process.env.NEXT_PUBLIC_CONTACT_EMAIL || "";
+const CONTACT_EMAIL = process.env.NEXT_PUBLIC_CONTACT_EMAIL || "liam@getringer.ca";
 
 export function SiteHeader({ current }: { current?: "features" | "pricing" }) {
   return (
@@ -55,7 +55,7 @@ export function SiteFooter() {
           </nav>
         </div>
         <div className="mk-footer-base">
-          <span>© {new Date().getFullYear()} {APP_NAME}. Ontario, Canada.</span>
+          <span>© {new Date().getFullYear()} RINGER. Ontario-registered business · BIN 1001845591 · Canada.</span>
           <span>Prices in Canadian dollars.</span>
         </div>
       </div>
