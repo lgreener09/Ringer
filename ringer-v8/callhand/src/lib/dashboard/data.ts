@@ -33,7 +33,8 @@ export function todayRange(tz: string, now = new Date()): [Date, Date] {
   const localStart = startOfDay(toZonedTime(now, tz));
   const day = formatInTimeZone(fromZonedTime(localStart, tz), tz, "yyyy-MM-dd");
   const start = fromZonedTime(`${day}T00:00:00`, tz);
-  return [start, addDays(start, 1)];
+  const nextDay = formatInTimeZone(addDays(localStart, 1), tz, "yyyy-MM-dd");
+  return [start, fromZonedTime(`${nextDay}T00:00:00`, tz)];
 }
 
 export type JobTab = "open" | "today" | "upcoming" | "done";
@@ -56,8 +57,8 @@ export async function listJobs(ctx: Ctx, tab: JobTab, q?: string): Promise<Job[]
     let jobs = previewData().jobs;
     if (tab === "open") jobs = jobs.filter((j) => ["new", "scheduled", "dispatched"].includes(j.status));
     if (tab === "done") jobs = jobs.filter((j) => ["done", "cancelled"].includes(j.status));
-    if (tab === "today") jobs = jobs.filter((j) => j.scheduled_start && new Date(j.scheduled_start) >= start && new Date(j.scheduled_start) < end);
-    if (tab === "upcoming") jobs = jobs.filter((j) => j.scheduled_start && new Date(j.scheduled_start) >= end && j.status !== "cancelled");
+    if (tab === "today") jobs = jobs.filter((j) => j.status !== "cancelled" && j.status !== "done" && j.scheduled_start && new Date(j.scheduled_start) >= start && new Date(j.scheduled_start) < end);
+    if (tab === "upcoming") jobs = jobs.filter((j) => j.scheduled_start && new Date(j.scheduled_start) >= end && !["cancelled", "done"].includes(j.status));
     if (query) jobs = jobs.filter((j) => matches(j, query));
     return sortJobs(jobs, tab);
   }
@@ -66,8 +67,8 @@ export async function listJobs(ctx: Ctx, tab: JobTab, q?: string): Promise<Job[]
   let req = supabase.from("jobs").select(JOB_SELECT).limit(200);
   if (tab === "open") req = req.in("status", ["new", "scheduled", "dispatched"]);
   if (tab === "done") req = req.in("status", ["done", "cancelled"]);
-  if (tab === "today") req = req.gte("scheduled_start", start.toISOString()).lt("scheduled_start", end.toISOString());
-  if (tab === "upcoming") req = req.gte("scheduled_start", end.toISOString()).neq("status", "cancelled");
+  if (tab === "today") req = req.in("status", ["scheduled", "dispatched"]).gte("scheduled_start", start.toISOString()).lt("scheduled_start", end.toISOString());
+  if (tab === "upcoming") req = req.in("status", ["scheduled", "dispatched"]).gte("scheduled_start", end.toISOString());
   if (query) req = req.or(`summary.ilike.%${query}%,address.ilike.%${query}%`);
   const { data } = await req.order("created_at", { ascending: false });
   return sortJobs((data ?? []) as unknown as Job[], tab);
