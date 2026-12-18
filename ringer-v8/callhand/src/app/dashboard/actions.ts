@@ -134,13 +134,14 @@ export async function rescheduleJob(fd: FormData) {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || !/^\d{2}:\d{2}$/.test(time)) redirect(`${back}?error=Pick a date and time`);
 
   const supabase = await supabaseServer();
-  const { data: job } = await supabase.from("jobs").select("job_type, status").eq("id", id).maybeSingle();
+  const { data: job } = await supabase.from("jobs").select("job_type, status, scheduled_start, scheduled_end").eq("company_id", ctx.company.id).eq("id", id).maybeSingle();
   if (!job) redirect("/dashboard/jobs");
+  if (job.status === "done" || job.status === "cancelled") redirect(`${back}?error=Reopen the job before changing its time`);
   const duration = getJobType(getTradePack(ctx.company.trade_pack), job.job_type).duration_minutes;
   const start = fromZonedTime(`${date}T${time}:00`, ctx.company.timezone);
   if (start <= new Date()) redirect(`${back}?error=That time is in the past`);
   // Overlap check that ignores this job itself (it may already sit near that slot).
-  const { count } = await supabaseAdmin()
+  const { count, error: availabilityError } = await supabaseAdmin()
     .from("jobs")
     .select("id", { count: "exact", head: true })
     .eq("company_id", ctx.company.id)
@@ -148,15 +149,21 @@ export async function rescheduleJob(fd: FormData) {
     .in("status", ["scheduled", "dispatched"])
     .lt("scheduled_start", new Date(start.getTime() + duration * 60_000).toISOString())
     .gt("scheduled_end", start.toISOString());
-  if ((count ?? 0) > 0) redirect(`${back}?error=That time overlaps another job`);
-  await supabase
+  if (availabilityError || count === null) redirect(`${back}?error=Could not verify availability. Please retry`);
+  if (count > 0) redirect(`${back}?error=That time overlaps another job`);
+  let update = supabase
     .from("jobs")
     .update({
       scheduled_start: start.toISOString(),
       scheduled_end: new Date(start.getTime() + duration * 60_000).toISOString(),
       status: job.status === "new" ? "scheduled" : job.status,
     })
-    .eq("id", id);
+    .eq("company_id", ctx.company.id).eq("id", id).eq("status", job.status);
+  if (job.scheduled_start) update = update.eq("scheduled_start", job.scheduled_start);
+  else update = update.is("scheduled_start", null);
+  const { data: saved, error: saveError } = await update.select("id").maybeSingle();
+  if (saveError?.code === "23P01") redirect(`${back}?error=Time unavailable. Choose another opening.`);
+  if (saveError || !saved) redirect(`${back}?error=Job changed or could not be saved. Refresh and retry.`);
   const j = await jobForText(id);
   if (j) await sendCustomerText(ctx.company, "confirmation", j);
   revalidatePath("/dashboard", "layout");
