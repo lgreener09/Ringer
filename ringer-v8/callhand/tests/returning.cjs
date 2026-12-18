@@ -67,7 +67,11 @@ test("tenant, phone, name, reference and demo boundaries",async()=>{
 });
 test("move preserves duration and requires the same call and an offered slot",async()=>{
   const {call,job}=fixture(), args={action:"move",slot};
-  const result=await call({action:"options",day:"2026-12-18"});
+  const availability=await call({action:"options",day:"2026-12-18"});
+  assert.match(availability,/One matching opening: Friday, December 18, at 10 AM/);
+  assert.doesNotMatch(availability,/Should I move/);
+  assert.equal(job.scheduled_start,"2026-12-17T19:00:00.000Z");
+  const result=await call(args);
   const question=result.split('"')[1];
   assert.match(question,/Thursday, December 17, at 2 PM.*Friday, December 18, at 10 AM/);
   assert.doesNotMatch(question,/move [0-9]/);
