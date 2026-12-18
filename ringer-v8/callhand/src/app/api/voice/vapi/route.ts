@@ -62,7 +62,20 @@ export async function POST(req: Request) {
     return NextResponse.json({ error: "unauthorized" }, { status: 401 });
   }
 
-  const { message: msg } = (await req.json()) as { message: VapiMessage };
+  let msg: VapiMessage;
+  try {
+    const payload: unknown = await req.json();
+    if (!payload || typeof payload !== "object" || !("message" in payload)) {
+      return NextResponse.json({ error: "invalid webhook payload" }, { status: 400 });
+    }
+    const candidate = payload.message;
+    if (!candidate || typeof candidate !== "object" || !("type" in candidate) || typeof candidate.type !== "string") {
+      return NextResponse.json({ error: "invalid webhook message" }, { status: 400 });
+    }
+    msg = candidate as VapiMessage;
+  } catch {
+    return NextResponse.json({ error: "invalid JSON" }, { status: 400 });
+  }
   const company = await companyForCall(msg);
   if (!company) {
     console.error("No company for called number", msg.phoneNumber?.number ?? msg.call?.phoneNumber?.number);
