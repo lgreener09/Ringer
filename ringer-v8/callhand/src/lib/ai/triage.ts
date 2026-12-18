@@ -23,7 +23,7 @@ export const EmailDecision = z.object({
   //  "escalate"– out of scope, angry, billing dispute, not a service request, or anything unsafe to automate
   action: z.enum(["reply", "book", "escalate"]),
   chosen_slot_start: z.string().nullable().describe("ISO start of the accepted slot, copied exactly from OFFERED SLOTS"),
-  reply_body: z.string().describe("Plain-text email reply to send (empty if action is escalate)"),
+  reply_body: z.string().describe("Reserved for compatibility. Always return an empty string."),
   interim_advice: z.string().nullable(),
 });
 export type EmailDecision = z.infer<typeof EmailDecision>;
@@ -35,7 +35,6 @@ interface TriageInput {
   signOffName: string;
   thread: { direction: "inbound" | "outbound"; body: string }[];
   offeredSlots: Slot[];
-  freshSlots: Slot[];
   profile: string;
 }
 
@@ -52,10 +51,9 @@ RULES
 - Classify urgency using the job type default, raised to "emergency" if any emergency signal is present.
 - Interim advice: only use advice listed for the job type (reworded plainly is fine). Say a technician will assess on arrival.
 - Emergencies: Never claim anyone was alerted or promise a call, dispatch or arrival. Do not offer slots. action="book", chosen_slot_start=null, and include phone/address if you have them, otherwise action="reply" asking for phone and address first.
-- Non-emergencies: if address or phone is missing, ask for it. Offer the AVAILABLE SLOTS by their labels and ask them to reply with the one that works.
+- Non-emergencies: for new appointment inquiries return action="reply" and chosen_slot_start=null. The server requests missing contact details and offers available times. Escalate other questions, appointment changes and non-English requests for staff review. Always leave reply_body empty.
 - If the customer accepts one of the OFFERED SLOTS (previously sent), set action="book" and chosen_slot_start to that slot's exact ISO start, and leave reply_body empty. Only the server confirms a saved booking. Never imply a visit is booked in a reply.
 - Anything that isn't a service request (sales pitches, invoices, complaints, legal) → action="escalate".
-- Reply in the customer's language if they didn't write in English. Plain text, short, warm, no markdown. Sign off as "${i.signOffName}, ${i.companyName}".
 - Output ONLY a JSON object matching the schema. No prose around it.`;
 }
 
@@ -64,7 +62,6 @@ function userPrompt(i: TriageInput): string {
   const thread = i.thread.map((m) => `[${m.direction === "inbound" ? "CUSTOMER" : "US"}]\n${m.body}`).join("\n\n---\n\n");
   return `OFFERED SLOTS (sent earlier in this thread):\n${fmt(i.offeredSlots)}
 
-AVAILABLE SLOTS (fresh, offer these if needed):\n${fmt(i.freshSlots)}
 
 EMAIL THREAD (oldest first):\n${thread}
 

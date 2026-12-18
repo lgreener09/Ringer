@@ -116,7 +116,7 @@ export async function POST(req: Request) {
     await db.from("email_threads").update({status:"needs_human"}).eq("company_id",company.id).eq("id",thread!.id);
     return NextResponse.json({ok:true,escalated:true});
   }
-  const freshSlots = await findOpenSlots(company, 90).catch(() => null);
+  let proposed: Slot[] = [];
 
   const offeredSlots = (thread.offered_slots ?? []) as Slot[];
 
@@ -129,7 +129,6 @@ export async function POST(req: Request) {
       signOffName: company.reply_from_name ?? company.name,
       thread: (history ?? []) as { direction: "inbound" | "outbound"; body: string }[],
       offeredSlots,
-      freshSlots: freshSlots ?? [],
       profile: profileToPrompt(company),
     });
   } catch (err) {
@@ -139,7 +138,6 @@ export async function POST(req: Request) {
     return NextResponse.json({ ok: true, escalated: true });
   }
 
-  if (!freshSlots && decision.urgency !== "emergency") return review();
   if (decision.action === "escalate") {
     await db.from("email_threads").update({ status: "needs_human", updated_at: new Date().toISOString() }).eq("id", thread.id);
     await sendOwnerSummary(company.owner_phone, `Email from ${fromEmail} needs you: ${decision.summary}`);
@@ -150,7 +148,22 @@ export async function POST(req: Request) {
   const emergency = decision.urgency === "emergency";
   let reply = emergency
     ? "We received your email. No visit or callback is confirmed. If you need immediate help, contact a service provider directly. Please include your phone number and service address."
-    : decision.reply_body;
+    : "";
+  // Only server-generated text may make scheduling claims. Never forward model prose.
+  if (decision.action === "reply" && !emergency && !decision.chosen_slot_start) {
+    const missing = [];
+    if (!decision.customer_phone?.trim()) missing.push("phone number");
+    if (!decision.address?.trim()) missing.push("service address");
+    if (missing.length) {
+      reply = `Please reply with your ${missing.join(" and ")} so we can check availability. No visit has been booked.`;
+    } else {
+      const duration = getJobType(pack, decision.job_type).duration_minutes;
+      const openings = await findOpenSlots(company, duration).catch(() => null);
+      if (!openings?.length) return review();
+      proposed = openings;
+      reply = `We have these openings (${company.timezone}):\n${proposed.map(s => "- " + s.label).join("\n")}\n\nWhich works for you? No appointment has been booked yet.`;
+    }
+  }
   if (decision.action !== "book" && decision.chosen_slot_start) return review();
   if (decision.action === "book") {
     const jobType = getJobType(pack, decision.job_type);
@@ -182,6 +195,7 @@ export async function POST(req: Request) {
     }
   }
 
+  if (!reply) return review();
   // Automatic replies say plainly that they came from the AI receptionist.
   const replyBody = `${reply}\n\n--\nSent by ${company.name}'s AI receptionist. Reply to this email and our team will see it.`;
 
@@ -216,7 +230,7 @@ export async function POST(req: Request) {
     .update({
       status: emergency ? "needs_human" : jobId ? "booked" : "open",
       job_id: jobId,
-      offered_slots: jobId || emergency ? [] : (freshSlots ?? []),
+      offered_slots: proposed,
       updated_at: new Date().toISOString(),
     })
     .eq("id", thread.id);

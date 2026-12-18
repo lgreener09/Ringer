@@ -19,7 +19,7 @@ test("credentials are encrypted for one shop, with tampering rejected",()=>{
   const data=seal("secret","shop1");
   assert.equal(open(data,"shop1"),"secret");
   assert.throws(()=>open(data,"shop2"));
-  assert.throws(()=>open("XX"+data.slice(2),"shop1"));
+  assert.throws(()=>open((data[0]==="X"?"Y":"X")+data.slice(1),"shop1"));
 });
 test("same private event for inserts, retries and moves, then delete",async()=>{
   const requests=[],existing=new Map();
