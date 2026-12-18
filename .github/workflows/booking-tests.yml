@@ -1,0 +1,26 @@
+name: Booking regression tests
+on:
+  push:
+    paths:
+      - 'ringer-v8/callhand/src/lib/**'
+      - 'ringer-v8/callhand/tests/**'
+      - 'ringer-v8/callhand/package.json'
+      - '.github/workflows/booking-tests.yml'
+  pull_request:
+    paths:
+      - 'ringer-v8/callhand/src/lib/**'
+      - 'ringer-v8/callhand/tests/**'
+      - 'ringer-v8/callhand/package.json'
+      - '.github/workflows/booking-tests.yml'
+jobs:
+  booking-tests:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: ringer-v8/callhand
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - run: npm test
