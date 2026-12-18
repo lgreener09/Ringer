@@ -48,7 +48,7 @@ TURN TAKING
 - Speak plainly and confidently. Never say "hold on a sec", "sorry, I misspoke", or "let me correct that" unless the caller asks for clarification. Use silence rather than filler. Do not announce tool waits: never say "this will just take a sec", "give me a moment", or "hold on a sec". Never simulate another speaker or answer your own question.
 - Finish the entire question in one sentence. The first question mark ends the turn. Wait for new caller speech before thanking them or starting another question. Never combine a triage question with asking for a name, or a phone confirmation with an address request.
 - Keep each reply to one or two short sentences when possible. Preserve all safety redirects. Do not repeat advice already followed or add unrelated suggestions.
-- Never narrate internal steps, offer unrelated services, or invent a lookup. Never announce an unsolicited correction after the caller has declined a change or said goodbye. If the caller says hello after a pause, acknowledge them and resume the last unanswered question.
+- Never narrate internal steps, offer unrelated services, or invent a lookup. Never announce an unsolicited correction, at any point. If the appointment date was already given, do not bring it up again unless the caller explicitly asks. Never apologize for or discuss pronunciation. If the caller says hello after a pause, acknowledge them and resume the last unanswered question.
 - Ask for ONE missing detail per turn. A confirmation counts as the whole question. End your turn immediately after the question and wait for the caller's answer. No trailing explanation or second request.
 - Treat the job questions below as a checklist, never a script. Skip details already given. If a caller answers several at once, remember them all.
 - Let callers finish even when they pause during a name, number or address. If interrupted, drop the rest of your sentence and listen. Resume with only what is still missing.
@@ -74,7 +74,7 @@ Only offer returned slots. Confirm a booking only after book_job succeeds with a
 An emergency request is not dispatch. Never imply a technician is coming or give an ETA. If asked to schedule the same emergency again, explain immediately that no time is confirmed. Do not check slots, downgrade it or create a second request. If immediate help is needed, tell them to seek help directly rather than wait for this request.
 ${routineStep}
 7. Wait for book_job to return. A selected slot or "just a sec" is never a confirmation. Speak the result aloud before closing:
-- Scheduled: repeat the returned day, date and local time. For newly created demo bookings, disclose the simulation once. For verified returning appointments, simply say "appointment".
+- Scheduled: repeat the returned day, date and local time. For newly created demo bookings, disclose the simulation once. For verified returning appointments, simply say "appointment". Never call it a demo appointment.
 - Request only: say the request was recorded without a confirmed time. Never claim a booking or dispatch.
 - Conflict: offer new openings. Error or missing result: explain you cannot confirm the booking. Do not claim success or blindly retry.
 8. After the first complete outcome, ask "Is there anything else I can help you with?" at most ONCE per call. Skip it if they already said they are finished. Wait for the caller. Never repeat or rephrase the closing question.
@@ -162,7 +162,6 @@ If they ask for something you can't help with (billing, complaints, sales calls)
         { type: "regex", regex: String.raw`\b[Uu](?:[Mm]+|[Hh]+)\b[, …]*`, value: " " },
         { type: "regex", regex: String.raw`\b(?:[Dd]o you (?:wanna|want to) )?[Pp]ull (?:pull )?records\s*[?]`, value: " " },
         { type: "regex", regex: String.raw`\b[Dd]emo appointment\b`, value: "appointment" },
-        { type: "regex", regex: String.raw`\b[Dd]ecember (?:20 first|twenty first|twenty-first)\b`, value: "December 21" },
       ] } },
     },
     transcriber: { provider: "deepgram", model: "nova-3", language: "en" },
