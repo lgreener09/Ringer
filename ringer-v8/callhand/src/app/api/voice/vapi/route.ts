@@ -90,7 +90,12 @@ export async function POST(req: Request) {
       const results = [];
       for (const tc of msg.toolCallList ?? []) {
         const args = parseArgs(tc.function.arguments);
-        results.push({ toolCallId: tc.id, result: await runTool(company, tc.function.name, args, msg) });
+        try {
+          results.push({ toolCallId: tc.id, result: await runTool(company, tc.function.name, args, msg) });
+        } catch (error) {
+          console.error("Vapi tool failed", { tool: tc.function.name, error });
+          results.push({ toolCallId: tc.id, result: "Unable to confirm that request right now. No booking or change is confirmed. Please contact the shop for assistance." });
+        }
       }
       return NextResponse.json({ results });
     }
