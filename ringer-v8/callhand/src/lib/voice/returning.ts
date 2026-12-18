@@ -1,6 +1,6 @@
 import { supabaseAdmin } from "@/lib/supabase/admin";
 import type { CompanyRow } from "@/lib/jobs";
-import { findOpenSlots, formatLocal } from "@/lib/scheduling";
+import { findOpenSlots } from "@/lib/scheduling";
 import { getJobType, getTradePack } from "@/lib/trade-packs";
 import { getPlan } from "@/lib/plans";
 import { shopCalendar } from "./calendar";
@@ -35,13 +35,25 @@ RETURNING CALLERS (after immediate safety redirects, before routine intake)
 For an existing appointment or recurring issue, ask for their booking name, then their eight-digit booking code in separate turns. Use manage_visit with the caller's exact answers. Never hint at a match, name, phone, address or time before verification. Missing code or different phone: refer to the shop. Never use book_job to change a visit.
 For an inquiry use lookup. For a repeat problem use repeat_issue and ask whether it is the same issue. Recheck current safety and urgency. Only start a new intake if they explicitly want a separate job.
 When asked to reschedule, use options with the requested day. If multiple choices, ask which one and call move without commit for the chosen ISO slot. Whenever the tool returns a move question, ask it exactly once, word for word. Never speak internal fields or ask for numbers to move. STOP. Only after a direct yes to that question, call move with the exact proposed slot and commit true. A correction, question or refusal never counts. If they change their mind, leave the appointment alone. If the check fails, offer a fresh proposal.
-Never offer to change the booking name: manage_visit does not support renaming. If asked, explain briefly that the shop must update it. Do not imply the name was changed. For verified appointments, speak dates only from the tool response, never reconstruct dates from memory. Say booking codes in two groups of four digits, one digit at a time, and never guess or alter digits. Keep the conversation natural and concise; do not repeat filler or tool metadata.\nFor cancellation use cancel without commit. Read the returned cancellation request and STOP. Only after the caller speaks that phrase in a separate turn repeat cancel with commit true. Only confirm a change after explicit tool success. Never promise texts or a real dispatch.`;
+Never offer to change the booking name: manage_visit does not support renaming. If asked, explain briefly that the shop must update it. Do not imply the name was changed. For verified appointments, speak dates only from the tool response, never reconstruct dates from memory. Say booking codes in two groups of four digits, one digit at a time, and never guess or alter digits. Keep the conversation natural and concise; do not repeat filler or tool metadata. Do not repeatedly self-correct or restate an appointment unless the caller requests it. After a declined move, say only that the original appointment is unchanged. If a correction is genuinely needed, make it once and move on.\nFor cancellation use cancel without commit. Read the returned cancellation request and STOP. Only after the caller speaks that phrase in a separate turn repeat cancel with commit true. Only confirm a change after explicit tool success. Never promise texts or a real dispatch.`;
 
 function spokenDate(iso: string, timeZone: string) {
-  const fmt = new Intl.DateTimeFormat("en-US", {
-    timeZone, weekday: "long", month: "long", day: "numeric", year: "numeric", hour: "numeric", minute: "2-digit",
-  });
-  return fmt.format(new Date(iso)).replace(":00", "").replace(/\s+/g, " ");
+  const date = new Date(iso);
+  const parts = new Intl.DateTimeFormat("en-US", {
+    timeZone, weekday: "long", month: "long", day: "numeric",
+    hour: "numeric", minute: "2-digit", hour12: true,
+  }).formatToParts(date);
+  const part = (type: string) => parts.find(p => p.type === type)?.value ?? "";
+  const ordinals = ["", "first", "second", "third", "fourth", "fifth", "sixth", "seventh",
+    "eighth", "ninth", "tenth", "eleventh", "twelfth", "thirteenth", "fourteenth",
+    "fifteenth", "sixteenth", "seventeenth", "eighteenth", "nineteenth", "twentieth",
+    "twenty-first", "twenty-second", "twenty-third", "twenty-fourth", "twenty-fifth",
+    "twenty-sixth", "twenty-seventh", "twenty-eighth", "twenty-ninth", "thirtieth",
+    "thirty-first"];
+  const day = Number(part("day"));
+  const minute = part("minute");
+  const time = minute === "00" ? part("hour") : `${part("hour")}:${minute}`;
+  return `${part("weekday")}, ${part("month")} ${ordinals[day]}, at ${time} ${part("dayPeriod")}`;
 }
 
 // Compare the actual readback, allowing TTS to spell out day numbers and hours.
@@ -94,7 +106,7 @@ export async function manageVisit(company: CompanyRow, args: Args, caller: strin
     return `Verified demo visit for ${type.label}. Ask if this is the same issue. No new job created.`;
   }
   const start = Date.parse(job.scheduled_start);
-  const current = Number.isFinite(start) ? formatLocal(job.scheduled_start, company.timezone) : "";
+  const current = Number.isFinite(start) ? spokenDate(job.scheduled_start, company.timezone) : "";
   if (args.action === "lookup") {
     return job.status === "scheduled" && current && start > +now
       ? `Verified demo appointment: ${current}.`
@@ -122,7 +134,7 @@ export async function manageVisit(company: CompanyRow, args: Args, caller: strin
     if (first < 0) return "Ask for a day within the next two weeks.";
     const offers = await slots(first, day === "next_week" ? monday + 6 : day ? first : 5, args.period);
     if (offers.length === 1) return proposal(offers[0].start).prompt;
-    return offers.length ? "No change yet. Offer: " + offers.map(s => s.label + " = " + s.start).join("; ")
+    return offers.length ? "No change yet. Offer: " + offers.map(s => spokenDate(s.start, company.timezone) + " = " + s.start).join("; ")
       : "No matching time. Original booking unchanged.";
   }
   const action = args.action;
@@ -163,5 +175,5 @@ export async function manageVisit(company: CompanyRow, args: Args, caller: strin
     .eq("scheduled_start", job.scheduled_start).eq("scheduled_end", job.scheduled_end)
     .eq("urgency", job.urgency).eq("source", "call").select("id").maybeSingle();
   if (changed.error || !changed.data) return "Could not confirm a change. Look up the visit again.";
-  return target ? `Demo appointment moved to ${formatLocal(target, company.timezone)}.` : "Demo appointment cancelled.";
+  return target ? `Demo appointment moved to ${spokenDate(target, company.timezone)}.` : "Demo appointment cancelled.";
 }
