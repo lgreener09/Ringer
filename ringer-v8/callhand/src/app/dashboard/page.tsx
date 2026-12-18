@@ -13,7 +13,7 @@ export default async function Overview() {
 
   return (
     <div className="stack-lg">
-      <PageHead title="Overview" sub="What came in and what needs you today." />
+      <PageHead title="Overview" sub="Your calls, bookings, and priorities at a glance." />
 
       <div className="stats">
         <div className="stat">
@@ -45,6 +45,7 @@ export default async function Overview() {
           <section>
             <div className="card-head">
               <h2>Needs your attention</h2>
+              <Link href="/dashboard/jobs?tab=open">View jobs</Link>
             </div>
             {o.needsCallback.length + o.emailsNeedingReply.length === 0 ? (
               <div className="list"><Empty title="All caught up">Nothing is waiting on you right now.</Empty></div>
@@ -76,11 +77,10 @@ export default async function Overview() {
             <h2>Last 7 days</h2>
             <dl className="dl" style={{ gridTemplateColumns: "1fr auto" }}>
               <dt>Calls answered</dt><dd><strong>{o.week.calls}</strong></dd>
-              <dt>After hours (you&apos;d have missed these)</dt><dd><strong>{o.week.afterHours}</strong></dd>
+              <dt>After-hours calls</dt><dd><strong>{o.week.afterHours}</strong></dd>
               <dt>Jobs booked</dt><dd><strong>{o.week.booked}</strong></dd>
               <dt>Emergencies sent to on-call</dt><dd><strong>{o.week.emergencies}</strong></dd>
             </dl>
-            <p className="hint" style={{ margin: 0 }}>You get this by text every Monday morning.</p>
           </section>
 
           {setupLeft > 0 && (
@@ -104,7 +104,7 @@ export default async function Overview() {
 
           <section className="card stack">
             <h2>Quick actions</h2>
-            <Link href="/dashboard/jobs/new" className="btn"><Icon name="plus" size={16} /> Add a job by hand</Link>
+            <Link href="/dashboard/jobs/new" className="btn"><Icon name="plus" size={16} /> Add a job</Link>
             <Link href="/dashboard/calls" className="btn secondary">Listen to recent calls</Link>
             <Link href="/dashboard/crew" className="btn secondary">Manage your crew</Link>
           </section>
