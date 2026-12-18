@@ -38,7 +38,10 @@ function fixture(config = {}) {
   }};
   const deps = {...identity, shopCalendar, supabaseAdmin:()=>db, getPlan:()=>({features:{booking:true}}),
     getTradePack:()=>({}),getJobType:()=>({label:"Drain"}),formatLocal:t=>t,
-    findOpenSlots:async()=> (config.slots || [slot]).map(start=>({start,label:"Open"}))};
+    findOpenSlots:async(_company,_duration,opts={})=> (config.slots || [slot])
+      .filter(start=> !opts.before || Date.parse(start)<Date.parse(opts.before))
+      .filter(start=> !opts.after || Date.parse(start)>Date.parse(opts.after))
+      .slice(0,opts.max || 3).map(start=>({start,label:"Open"}))};
   const {manageVisit}=load("voice/returning",deps,"manageVisit");
   const {upsertCustomer}=load("jobs",deps,"upsertCustomer");
   const code=identity.bookingCode("a","j1",caller);
@@ -150,4 +153,18 @@ test("real Monday booking: same-day earlier offers only earlier slots and refusa
   const later=await call({action:"options",day:"same_day",direction:"later"});
   assert.match(later,/Monday the twenty-first of December, at 1 PM/);
   assert.doesNotMatch(later,/8 AM/);
+});
+
+test("earlier options search beyond later slots, and exact later opening can be proposed",async()=>{
+  const original="2026-12-21T16:00:00.000Z";
+  const later1="2026-12-21T18:00:00.000Z";
+  const later2="2026-12-21T19:00:00.000Z";
+  const later3="2026-12-21T20:00:00.000Z";
+  const earlier="2026-12-21T14:00:00.000Z";
+  const {call}=fixture({start:original,end:"2026-12-21T17:30:00.000Z",
+    slots:[later1,later2,later3,earlier]});
+  const result=await call({action:"options",day:"same_day",direction:"earlier"});
+  assert.match(result,/Monday the twenty-first of December, at 9 AM/);
+  assert.doesNotMatch(result,/1 PM/);
+  assert.match(await call({action:"move",slot:later3}),/Monday the twenty-first of December, at 3 PM/);
 });
