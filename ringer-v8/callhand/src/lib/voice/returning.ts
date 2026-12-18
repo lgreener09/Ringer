@@ -20,7 +20,7 @@ export const returningTool = {
         action: { type: "string", enum: ["lookup", "repeat_issue", "options", "move", "cancel"] },
         name: { type: "string", description: "Name supplied by caller" },
         code: { type: "string", description: "Eight digits supplied by caller, including leading zeros" },
-        day: { type: "string", description: "For options: today, tomorrow, next_week or YYYY-MM-DD" },
+        day: { type: "string", description: "For options: same_day (existing appointment date), today, tomorrow, next_week or YYYY-MM-DD" },
         period: { type: "string", enum: ["morning", "afternoon"] },
         direction: { type: "string", enum: ["earlier", "later", "any"], description: "For options: earlier or later than the existing appointment, if caller specifies" },
         slot: { type: "string", description: "For move: exact ISO start from options" },
@@ -35,8 +35,8 @@ export const returningInstructions = `
 RETURNING CALLERS (after immediate safety redirects, before routine intake)
 For an existing appointment or recurring issue, ask for their booking name, then their eight-digit booking code in separate turns. Use manage_visit with the caller's exact answers. Never hint at a match, name, phone, address or time before verification. Missing code or different phone: refer to the shop. Never use book_job to change a visit.
 For an inquiry use lookup. For a repeat problem use repeat_issue and ask whether it is the same issue. Recheck current safety and urgency. Only start a new intake if they explicitly want a separate job.
-When asked to reschedule, use options with the requested day. For "that Monday" or "same day", use the existing verified appointment calendar date as YYYY-MM-DD, not the current day or a guessed weekday. If the caller asks for earlier or later, pass direction earlier or later to options; do not offer a time that is later when they requested earlier. If multiple choices, ask which one and call move without commit for the chosen ISO slot. Whenever the tool returns a move question, ask it exactly once, word for word. Never speak internal fields or ask for numbers to move. STOP. Only after a direct yes to that question, call move with the exact proposed slot and commit true. A correction, question or refusal never counts. If they change their mind, leave the appointment alone. If the check fails, offer a fresh proposal.
-Never offer to change the booking name: manage_visit does not support renaming. If asked, explain briefly that the shop must update it. Do not imply the name was changed. For verified appointments, speak dates only from the tool response, never reconstruct dates from memory. Read the date in the exact natural order "Monday the twenty-first of December", not "December twenty-first"; never say "twenty first" as two separate numbers. Do not introduce a weekday or calendar date not returned by the tool. Say booking codes in two groups of four digits, one digit at a time, and never guess or alter digits. Keep the conversation natural and concise; do not repeat filler or tool metadata. Do not repeatedly self-correct or restate an appointment unless the caller requests it. After a declined move, say only that the original appointment is unchanged. If a correction is genuinely needed, make it once and move on.\nFor cancellation use cancel without commit. Read the returned cancellation request and STOP. Only after the caller speaks that phrase in a separate turn repeat cancel with commit true. Only confirm a change after explicit tool success. Never promise texts or a real dispatch.`;
+When asked to reschedule, use options with the requested day. For "that Monday", "the same day", or "that day", pass day="same_day" so the server resolves the verified appointment date; do not guess a date. If the caller asks for earlier or later, pass direction earlier or later to options; do not offer a time that is later when they requested earlier. If multiple choices, ask which one and call move without commit for the chosen ISO slot. Whenever the tool returns a move question, ask it exactly once, word for word. Never speak internal fields or ask for numbers to move. STOP. Only after a direct yes to that question, call move with the exact proposed slot and commit true. A correction, question or refusal never counts. If they change their mind, leave the appointment alone. If the check fails, offer a fresh proposal.
+Never say "demo appointment" to the caller; simply say "appointment". The demo restriction is internal. Never offer to change the booking name: manage_visit does not support renaming. If asked, explain briefly that the shop must update it. Do not imply the name was changed. For verified appointments, speak dates only from the tool response, never reconstruct dates from memory. Read the date in the exact natural order "Monday the twenty-first of December", not "December twenty-first"; never say "twenty first" as two separate numbers. Do not introduce a weekday or calendar date not returned by the tool. Say booking codes in two groups of four digits, one digit at a time, and never guess or alter digits. Keep the conversation natural and concise; do not repeat filler or tool metadata. Do not repeatedly self-correct or restate an appointment unless the caller requests it. After a declined move, say only that the original appointment is unchanged. If a correction is genuinely needed, make it once and move on.\nFor cancellation use cancel without commit. Read the returned cancellation request and STOP. Only after the caller speaks that phrase in a separate turn repeat cancel with commit true. Only confirm a change after explicit tool success. Never promise texts or a real dispatch.`;
 
 function spokenDate(iso: string, timeZone: string) {
   const date = new Date(iso);
@@ -104,14 +104,14 @@ export async function manageVisit(company: CompanyRow, args: Args, caller: strin
   const job = matches[0];
   const type = getJobType(getTradePack(company.trade_pack), job.job_type);
   if (args.action === "repeat_issue") {
-    return `Verified demo visit for ${type.label}. Ask if this is the same issue. No new job created.`;
+    return `Verified visit for ${type.label}. Ask if this is the same issue. No new job created.`;
   }
   const start = Date.parse(job.scheduled_start);
   const current = Number.isFinite(start) ? spokenDate(job.scheduled_start, company.timezone) : "";
   if (args.action === "lookup") {
     return job.status === "scheduled" && current && start > +now
-      ? `Verified demo appointment: ${current}.`
-      : `Verified demo job status: ${job.status}. No upcoming scheduled time to confirm.`;
+      ? `Verified appointment: ${current}.`
+      : `Verified job status: ${job.status}. No upcoming scheduled time to confirm.`;
   }
   if (job.status !== "scheduled" || job.urgency === "emergency" || !(start > +now))
     return "This visit cannot be changed by phone. Contact the shop.";
@@ -129,7 +129,8 @@ export async function manageVisit(company: CompanyRow, args: Args, caller: strin
     return { question, receipts, prompt: `No change yet. Ask exactly: "${question}" Wait for yes. Internal only: slot=${target} move-ref=${receipts[0]}` };
   }
   if (args.action === "options") {
-    const day = args.day;
+    const day = args.day === "same_day"
+      ? shopCalendar(company.timezone, new Date(start)).days[0].key : args.day;
     const first = !day || day === "today" ? 0 : day === "tomorrow" ? 1
       : day === "next_week" ? monday : days.findIndex(d => d.key === day);
     if (first < 0) return "Ask for a day within the next two weeks.";
@@ -163,7 +164,7 @@ export async function manageVisit(company: CompanyRow, args: Args, caller: strin
       company.id, callId, phone, job.id, job.scheduled_start, action, target, String(bucket),
     ], 4);
     if (String(args.commit) !== "true")
-      return `No change yet. To cancel the demo appointment for ${current}, please say "${action} ${challenge(minute).split("").join(" ")}". Wait for a new reply.`;
+      return `No change yet. To cancel the appointment for ${current}, please say "${action} ${challenge(minute).split("").join(" ")}". Wait for a new reply.`;
     // Fail closed when Vapi does not provide caller speech. Never trust a model-supplied yes.
     const last = [...messages].reverse().find(m => ["user", "bot", "assistant"].includes(m.role ?? ""));
     if (last?.role !== "user") return "No change. Wait for explicit spoken confirmation.";
@@ -178,5 +179,5 @@ export async function manageVisit(company: CompanyRow, args: Args, caller: strin
     .eq("scheduled_start", job.scheduled_start).eq("scheduled_end", job.scheduled_end)
     .eq("urgency", job.urgency).eq("source", "call").select("id").maybeSingle();
   if (changed.error || !changed.data) return "Could not confirm a change. Look up the visit again.";
-  return target ? `Demo appointment moved to ${spokenDate(target, company.timezone)}.` : "Demo appointment cancelled.";
+  return target ? `Appointment moved to ${spokenDate(target, company.timezone)}.` : "Appointment cancelled.";
 }
