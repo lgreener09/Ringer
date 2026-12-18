@@ -45,12 +45,6 @@ function spokenDate(iso: string, timeZone: string) {
     hour: "numeric", minute: "2-digit", hour12: true,
   }).formatToParts(date);
   const part = (type: string) => parts.find(p => p.type === type)?.value ?? "";
-  const ordinals = ["", "first", "second", "third", "fourth", "fifth", "sixth", "seventh",
-    "eighth", "ninth", "tenth", "eleventh", "twelfth", "thirteenth", "fourteenth",
-    "fifteenth", "sixteenth", "seventeenth", "eighteenth", "nineteenth", "twentieth",
-    "twenty-first", "twenty-second", "twenty-third", "twenty-fourth", "twenty-fifth",
-    "twenty-sixth", "twenty-seventh", "twenty-eighth", "twenty-ninth", "thirtieth",
-    "thirty-first"];
   const day = Number(part("day"));
   const minute = part("minute");
   const time = minute === "00" ? part("hour") : `${part("hour")}:${minute}`;
