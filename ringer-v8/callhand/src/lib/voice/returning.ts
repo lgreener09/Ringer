@@ -118,8 +118,12 @@ export async function manageVisit(company: CompanyRow, args: Args, caller: strin
   const duration = (Date.parse(job.scheduled_end) - start) / 60000;
   if (!(duration > 0 && duration <= 1440)) return denied;
   const { days, monday } = shopCalendar(company.timezone, now);
-  const slots = (firstDay: number, last: number, period?: string) =>
-    findOpenSlots(company, duration, { now, excludeJobId: job.id, firstDay, days: last, period });
+  const slots = (firstDay: number, last: number, period?: string, direction?: string) =>
+    findOpenSlots(company, duration, { now, excludeJobId: job.id, firstDay, days: last, period,
+      max: direction ? 3 : 3, onePerDay: !direction,
+      ...(direction === "earlier" ? { before: job.scheduled_start } : {}),
+      ...(direction === "later" ? { after: job.scheduled_start } : {}),
+    });
   const minute = Math.floor(+now / 60000);
   function proposal(target: string) {
     const question = `Should I move your appointment from ${spokenDate(job.scheduled_start, company.timezone)} to ${spokenDate(target, company.timezone)}?`;
@@ -134,7 +138,8 @@ export async function manageVisit(company: CompanyRow, args: Args, caller: strin
     const first = !day || day === "today" ? 0 : day === "tomorrow" ? 1
       : day === "next_week" ? monday : days.findIndex(d => d.key === day);
     if (first < 0) return "Ask for a day within the next two weeks.";
-    const available = await slots(first, day === "next_week" ? monday + 6 : day ? first : 5, args.period);
+    const available = await slots(first, day === "next_week" ? monday + 6 : day ? first : 5, args.period,
+      args.direction === "earlier" || args.direction === "later" ? args.direction : undefined);
     const offers = available.filter(s => args.direction === "earlier" ? Date.parse(s.start) < start
       : args.direction === "later" ? Date.parse(s.start) > start : true);
     if (offers.length === 1) return proposal(offers[0].start).prompt;
@@ -150,7 +155,8 @@ export async function manageVisit(company: CompanyRow, args: Args, caller: strin
     const key = shopCalendar(company.timezone, new Date(time)).days[0].key;
     const d = days.findIndex(day => day.key === key);
     const hour = Number(new Intl.DateTimeFormat("en-GB", { timeZone: company.timezone, hour: "2-digit", hourCycle: "h23" }).format(time));
-    if (d < 0 || !(await slots(d, d, hour < 12 ? "morning" : "afternoon")).some(s => s.start === args.slot))
+    if (d < 0 || !(await findOpenSlots(company, duration, { now, excludeJobId: job.id, firstDay: d, days: d,
+      period: hour < 12 ? "morning" : "afternoon", max: 100, onePerDay: false })).some(s => s.start === args.slot))
       return "That time is unavailable. Check options again. Original booking unchanged.";
     target = args.slot;
   }
