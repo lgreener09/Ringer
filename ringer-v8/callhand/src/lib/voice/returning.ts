@@ -35,11 +35,11 @@ RETURNING CALLERS (after immediate safety redirects, before routine intake)
 For an existing appointment or recurring issue, ask for their booking name, then their eight-digit booking code in separate turns. Use manage_visit with the caller's exact answers. Never hint at a match, name, phone, address or time before verification. Missing code or different phone: refer to the shop. Never use book_job to change a visit.
 For an inquiry use lookup. For a repeat problem use repeat_issue and ask whether it is the same issue. Recheck current safety and urgency. Only start a new intake if they explicitly want a separate job.
 When asked to reschedule, use options with the requested day. If multiple choices, ask which one and call move without commit for the chosen ISO slot. Whenever the tool returns a move question, ask it exactly once, word for word. Never speak internal fields or ask for numbers to move. STOP. Only after a direct yes to that question, call move with the exact proposed slot and commit true. A correction, question or refusal never counts. If they change their mind, leave the appointment alone. If the check fails, offer a fresh proposal.
-For cancellation use cancel without commit. Read the returned cancellation request and STOP. Only after the caller speaks that phrase in a separate turn repeat cancel with commit true. Only confirm a change after explicit tool success. Never promise texts or a real dispatch.`;
+Never offer to change the booking name: manage_visit does not support renaming. If asked, explain briefly that the shop must update it. Do not imply the name was changed. For verified appointments, speak dates only from the tool response, never reconstruct dates from memory. Say booking codes in two groups of four digits, one digit at a time, and never guess or alter digits. Keep the conversation natural and concise; do not repeat filler or tool metadata.\nFor cancellation use cancel without commit. Read the returned cancellation request and STOP. Only after the caller speaks that phrase in a separate turn repeat cancel with commit true. Only confirm a change after explicit tool success. Never promise texts or a real dispatch.`;
 
 function spokenDate(iso: string, timeZone: string) {
   const fmt = new Intl.DateTimeFormat("en-US", {
-    timeZone, weekday: "long", month: "long", day: "numeric", hour: "numeric", minute: "2-digit",
+    timeZone, weekday: "long", month: "long", day: "numeric", year: "numeric", hour: "numeric", minute: "2-digit",
   });
   return fmt.format(new Date(iso)).replace(":00", "").replace(/\s+/g, " ");
 }
