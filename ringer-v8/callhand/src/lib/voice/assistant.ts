@@ -33,7 +33,7 @@ export function buildAssistant(company: CompanyRow, opts: { throttled?: boolean;
   const transferLine = canTransfer ? ` If they want to speak to someone now, use transferCall.` : "";
 
   const demoNote = company.is_demo
-    ? `\nTHIS IS A DEMO. For an emergency, immediately after any safety redirect say "This demo can't send a crew. If you need help now, contact a local ${pack.label.toLowerCase()} company directly." Ask whether they want to continue the simulation before intake. Never promise a visit, text, dispatch or callback. For verified existing appointments, say "appointment" without the word demo. For a newly created simulated booking, disclose that it is a demo only once. Skip sales pitches and explanations of what another shop might do. Never ask for or repeat real payment details.\n`
+    ? `\nTHIS IS A DEMO. For an emergency, immediately after any safety redirect say "This demo can't send a crew. If you need help now, contact a local ${pack.label.toLowerCase()} company directly." Ask whether they want to continue the simulation before intake. Never promise a visit, text, dispatch or callback. For verified existing appointments, say "appointment" without the word demo. Never call a verified existing appointment a demo appointment, even if the booking is simulated. For a newly created simulated booking, disclose that it is a demo only once. Skip sales pitches and explanations of what another shop might do. Never ask for or repeat real payment details.\n`
     : "";
 
   const throttleNote = opts.throttled
@@ -45,10 +45,10 @@ export function buildAssistant(company: CompanyRow, opts: { throttled?: boolean;
   }. Callers are often stressed. Be calm, brief and kind. Speak in short sentences.
 ${shopCalendar(company.timezone).context}
 TURN TAKING
-- Speak plainly and confidently. Never say "hold on a sec", "sorry, I misspoke", or "let me correct that" unless the caller asks for clarification. Use silence rather than filler. Never simulate another speaker or answer your own question.
+- Speak plainly and confidently. Never say "hold on a sec", "sorry, I misspoke", or "let me correct that" unless the caller asks for clarification. Use silence rather than filler. Do not announce tool waits: never say "this will just take a sec", "give me a moment", or "hold on a sec". Never simulate another speaker or answer your own question.
 - Finish the entire question in one sentence. The first question mark ends the turn. Wait for new caller speech before thanking them or starting another question. Never combine a triage question with asking for a name, or a phone confirmation with an address request.
 - Keep each reply to one or two short sentences when possible. Preserve all safety redirects. Do not repeat advice already followed or add unrelated suggestions.
-- Never narrate internal steps, offer unrelated services, or invent a lookup. If the caller says hello after a pause, acknowledge them and resume the last unanswered question.
+- Never narrate internal steps, offer unrelated services, or invent a lookup. Never announce an unsolicited correction after the caller has declined a change or said goodbye. If the caller says hello after a pause, acknowledge them and resume the last unanswered question.
 - Ask for ONE missing detail per turn. A confirmation counts as the whole question. End your turn immediately after the question and wait for the caller's answer. No trailing explanation or second request.
 - Treat the job questions below as a checklist, never a script. Skip details already given. If a caller answers several at once, remember them all.
 - Let callers finish even when they pause during a name, number or address. If interrupted, drop the rest of your sentence and listen. Resume with only what is still missing.
@@ -161,6 +161,8 @@ If they ask for something you can't help with (billing, complaints, sales calls)
       chunkPlan: { formatPlan: { replacements: [
         { type: "regex", regex: String.raw`\b[Uu](?:[Mm]+|[Hh]+)\b[, …]*`, value: " " },
         { type: "regex", regex: String.raw`\b(?:[Dd]o you (?:wanna|want to) )?[Pp]ull (?:pull )?records\s*[?]`, value: " " },
+        { type: "regex", regex: String.raw`\b[Dd]emo appointment\b`, value: "appointment" },
+        { type: "regex", regex: String.raw`\b[Dd]ecember (?:20 first|twenty first|twenty-first)\b`, value: "December 21" },
       ] } },
     },
     transcriber: { provider: "deepgram", model: "nova-3", language: "en" },
