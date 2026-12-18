@@ -56,7 +56,7 @@ test("shared number separates names, reuses formatted variants",async()=>{
 });
 test("tenant, phone, name, reference and demo boundaries",async()=>{
   const {call}=fixture();
-  assert.match(await call(),/2026-12-17/);
+  assert.match(await call(),/Thursday the seventeenth of December, at 2 PM/);
   assert.match(await call({action:"repeat_issue"}),/Drain/);
   for(const value of [await call({name:"Dan"}),await call({code:"123"}),await call({},"",{...shop,id:"b"}),
     await call({},"",shop,"anonymous"),await call({},"",shop,"+14165550124"),await call({},"",{...shop,is_demo:false})])
@@ -66,7 +66,7 @@ test("move preserves duration and requires the same call and an offered slot",as
   const {call,job}=fixture(), args={action:"move",slot};
   const result=await call({action:"options",day:"2026-12-18"});
   const question=result.split('"')[1];
-  assert.match(question,/Thursday.*2 PM.*Friday.*10 AM/);
+  assert.match(question,/Thursday the seventeenth of December, at 2 PM.*Friday the eighteenth of December, at 10 AM/);
   assert.doesNotMatch(question,/move [0-9]/);
   assert.match(await call({...args,slot:"2026-12-18T16:00:00.000Z"}),/unavailable/);
   const commit={...args,commit:true};
@@ -86,7 +86,7 @@ test("no, corrections, wrong time and unrelated confirmations never move a visit
     assert.match(await call({...args,commit:true},turns),/No change/);
   }
   assert.equal(job.scheduled_start,"2026-12-17T19:00:00.000Z");
-  const spoken=question.replace("17","seventeenth").replace("18","eighteenth").replace("10 AM","ten a.m.");
+  const spoken=question;
   assert.match(await call({...args,commit:true},[{role:"tool",content:result},{role:"assistant",content:spoken},{role:"user",content:"Yep, please!"}]),/moved/);
 });
 test("cancellation needs caller speech and cannot be repeated",async()=>{
@@ -102,4 +102,22 @@ test("never change emergency, dispatched or past jobs",async()=>{
     const {job,call}=fixture();Object.assign(job,change);
     assert.match(await call({action:"cancel"}),/cannot be changed/);
   }
+});
+
+test("spoken dates are stable across ordinal days and Toronto timezone",()=>{
+  const {spokenDate}=load("voice/returning",{},"spokenDate");
+  const cases=[
+    ["2026-12-21T16:00:00Z","Monday the twenty-first of December, at 11 AM"],
+    ["2026-12-24T13:00:00Z","Thursday the twenty-fourth of December, at 8 AM"],
+    ["2026-12-01T15:30:00Z","Tuesday the first of December, at 10:30 AM"],
+    ["2026-07-21T15:00:00Z","Tuesday the twenty-first of July, at 11 AM"],
+  ];
+  for(const [iso,expected] of cases) assert.equal(spokenDate(iso,"America/Toronto"),expected);
+});
+test("earlier and later offers respect existing appointment time",async()=>{
+  const {call}=fixture();
+  const earlier=await call({action:"options",day:"2026-12-18",direction:"earlier"});
+  assert.match(earlier,/No matching time/);
+  const later=await call({action:"options",day:"2026-12-18",direction:"later"});
+  assert.match(later,/Friday the eighteenth of December/);
 });
