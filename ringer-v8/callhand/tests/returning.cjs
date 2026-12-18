@@ -17,10 +17,10 @@ const identity = load("voice/identity", {
 const {shopCalendar} = load("voice/calendar", {}, "shopCalendar");
 const caller = "+14165550123", shop = { id:"a", is_demo:true, timezone:"America/Toronto" };
 const now = new Date("2026-12-16T19:00:00Z"), slot = "2026-12-18T15:00:00.000Z";
-function fixture() {
+function fixture(config = {}) {
   const customers = [{id:"one",name:"Liam",phone:"(416) 555-0123",company_id:"a"}];
   const job = {id:"j1",source:"call",status:"scheduled",urgency:"routine",company_id:"a",customer_id:"one",
-    scheduled_start:"2026-12-17T19:00:00.000Z",scheduled_end:"2026-12-17T20:30:00.000Z"};
+    scheduled_start:config.start || "2026-12-17T19:00:00.000Z",scheduled_end:config.end || "2026-12-17T20:30:00.000Z"};
   const jobs = [job];
   const db = {from(table) {
     const rows = table === "customers" ? customers : jobs;
@@ -38,7 +38,7 @@ function fixture() {
   }};
   const deps = {...identity, shopCalendar, supabaseAdmin:()=>db, getPlan:()=>({features:{booking:true}}),
     getTradePack:()=>({}),getJobType:()=>({label:"Drain"}),formatLocal:t=>t,
-    findOpenSlots:async()=>[{start:slot,label:"Friday 10 AM"}]};
+    findOpenSlots:async()=> (config.slots || [slot]).map(start=>({start,label:"Open"}))};
   const {manageVisit}=load("voice/returning",deps,"manageVisit");
   const {upsertCustomer}=load("jobs",deps,"upsertCustomer");
   const code=identity.bookingCode("a","j1",caller);
@@ -135,4 +135,19 @@ test("caller-facing verification and cancellation do not announce demo mode",asy
   assert.match(lookup,/Verified appointment/);
   assert.doesNotMatch(lookup,/demo/i);
   assert.doesNotMatch(cancel,/demo/i);
+});
+
+test("real Monday booking: same-day earlier offers only earlier slots and refusal preserves booking",async()=>{
+  const original="2026-12-21T16:00:00.000Z";
+  const early="2026-12-21T13:00:00.000Z";
+  const late="2026-12-21T18:00:00.000Z";
+  const {call,job}=fixture({start:original,end:"2026-12-21T17:30:00.000Z",slots:[early,late]});
+  const offer=await call({action:"options",day:"same_day",direction:"earlier"});
+  assert.match(offer,/Monday the twenty-first of December, at 8 AM/);
+  assert.doesNotMatch(offer,/1 PM/);
+  assert.match(await call({action:"move",slot:early,commit:true},"No, keep my appointment"),/No change/);
+  assert.equal(job.scheduled_start,original);
+  const later=await call({action:"options",day:"same_day",direction:"later"});
+  assert.match(later,/Monday the twenty-first of December, at 1 PM/);
+  assert.doesNotMatch(later,/8 AM/);
 });
