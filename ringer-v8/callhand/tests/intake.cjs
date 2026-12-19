@@ -142,3 +142,28 @@ test("voice rejects a calendar date that rolls over into March",async()=>{
   assert.match(await book({urgency:"routine",slot_start:"2027-02-29T10:00:00Z"}),/Invalid date/);
   assert.equal(jobs.size,0);
 });
+
+test("reminders skip unrelated shops and continue after a provider exception",async()=>{
+  const attempts=[];
+  const jobs=["b","a","a"].map((company_id,id)=>({id,company_id:"a",customer:{company_id},scheduled_start:"2027-03-14T15:00Z"}));
+  const db={from(){return this},select(){return this},eq(){return this},gte(){return this},lt(){return this},
+    limit:()=>({data:jobs}),in:()=>({data:[{id:"a",timezone:"America/Toronto"}]})};
+  const {GET}=load("app/api/cron/reminders/route",{
+    ...load("lib/voice/calendar",{},"shopCalendar"),
+    Date:class extends Date{constructor(...args){super(...(args.length?args:["2027-03-13T17:15Z"]))}},
+    cronAuthorized:()=>true, supabaseAdmin:()=>db, isServiceActive:()=>true,
+    sendCustomerText:async(c,k,j)=>{attempts.push(j.id);if(j.id===1)throw Error("offline");return true},
+    NextResponse:{json:(body,opts)=>({...body,...opts})}
+  },"GET");
+  assert.deepEqual(await GET({}),{status:503,sent:1,failed:2});
+  assert.deepEqual(attempts,[1,2]);
+});
+
+test("active shop filters precede the inbox limit and errors surface",async()=>{
+  const queries=[];
+  const db={from(){return this},select(){return this},eq(k,v){queries.push([k,v]);return this},
+    order(){return this},limit(){queries.push("limit");return this},throwOnError(){throw Error("unavailable")}};
+  const {listThreads}=load("lib/dashboard/data",{supabaseServer:()=>db},"listThreads");
+  await assert.rejects(listThreads({company:{id:"a"}},"attention"),/unavailable/);
+  assert.deepEqual(queries,[["company_id","a"],["status","needs_human"],"limit"]);
+});
