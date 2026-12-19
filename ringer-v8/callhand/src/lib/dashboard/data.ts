@@ -1,6 +1,7 @@
 import { redirect } from "next/navigation";
-import { startOfDay, addDays } from "date-fns";
-import { fromZonedTime, toZonedTime, formatInTimeZone } from "date-fns-tz";
+import { addDays } from "date-fns";
+import { shopCalendar } from "@/lib/voice/calendar";
+import { fromZonedTime } from "date-fns-tz";
 import { supabaseServer, requireCompany } from "@/lib/supabase/server";
 import { usageSummary } from "@/lib/usage";
 import { getPlan } from "@/lib/plans";
@@ -30,10 +31,11 @@ const JOB_SELECT =
 
 /** Start and end of "today" in the shop's own timezone, as UTC instants. */
 export function todayRange(tz: string, now = new Date()): [Date, Date] {
-  const localStart = startOfDay(toZonedTime(now, tz));
-  const day = formatInTimeZone(fromZonedTime(localStart, tz), tz, "yyyy-MM-dd");
-  const start = fromZonedTime(`${day}T00:00:00`, tz);
-  return [start, addDays(start, 1)];
+  const { days } = shopCalendar(tz, now);
+  return [
+    fromZonedTime(`${days[0].key}T00:00:00`, tz),
+    fromZonedTime(`${days[1].key}T00:00:00`, tz),
+  ];
 }
 
 export type JobTab = "open" | "today" | "upcoming" | "done";
@@ -56,8 +58,8 @@ export async function listJobs(ctx: Ctx, tab: JobTab, q?: string): Promise<Job[]
     let jobs = previewData().jobs;
     if (tab === "open") jobs = jobs.filter((j) => ["new", "scheduled", "dispatched"].includes(j.status));
     if (tab === "done") jobs = jobs.filter((j) => ["done", "cancelled"].includes(j.status));
-    if (tab === "today") jobs = jobs.filter((j) => j.scheduled_start && new Date(j.scheduled_start) >= start && new Date(j.scheduled_start) < end);
-    if (tab === "upcoming") jobs = jobs.filter((j) => j.scheduled_start && new Date(j.scheduled_start) >= end && j.status !== "cancelled");
+    if (tab === "today") jobs = jobs.filter((j) => ["scheduled", "dispatched"].includes(j.status) && j.scheduled_start && new Date(j.scheduled_start) >= start && new Date(j.scheduled_start) < end);
+    if (tab === "upcoming") jobs = jobs.filter((j) => j.scheduled_start && new Date(j.scheduled_start) >= end && ["scheduled", "dispatched"].includes(j.status));
     if (query) jobs = jobs.filter((j) => matches(j, query));
     return sortJobs(jobs, tab);
   }
@@ -66,10 +68,11 @@ export async function listJobs(ctx: Ctx, tab: JobTab, q?: string): Promise<Job[]
   let req = supabase.from("jobs").select(JOB_SELECT).eq("company_id", ctx.company.id).eq("customer.company_id", ctx.company.id).eq("worker.company_id", ctx.company.id).limit(200);
   if (tab === "open") req = req.in("status", ["new", "scheduled", "dispatched"]);
   if (tab === "done") req = req.in("status", ["done", "cancelled"]);
-  if (tab === "today") req = req.gte("scheduled_start", start.toISOString()).lt("scheduled_start", end.toISOString());
-  if (tab === "upcoming") req = req.gte("scheduled_start", end.toISOString()).neq("status", "cancelled");
+  if (tab === "today") req = req.in("status", ["scheduled", "dispatched"]).gte("scheduled_start", start.toISOString()).lt("scheduled_start", end.toISOString());
+  if (tab === "upcoming") req = req.in("status", ["scheduled", "dispatched"]).gte("scheduled_start", end.toISOString());
   if (query) req = req.or(`summary.ilike.%${query}%,address.ilike.%${query}%`);
-  const { data } = await req.order("created_at", { ascending: false });
+  const byTime = tab === "today" || tab === "upcoming";
+  const { data } = await req.order(byTime ? "scheduled_start" : "created_at", { ascending: byTime });
   return sortJobs((data ?? []) as unknown as Job[], tab);
 }
 
@@ -245,6 +248,7 @@ export interface Overview {
   needsCallback: Job[];
   emailsNeedingReply: Thread[];
   todaysJobs: Job[];
+  upcomingJobs: Job[];
   usage: Usage;
   setup: { label: string; done: boolean; href: string }[];
   week: { calls: number; afterHours: number; booked: number; emergencies: number };
@@ -258,7 +262,7 @@ export async function getOverview(ctx: Ctx): Promise<Overview> {
     listJobs(ctx, "open"),
     listJobs(ctx, "today"),
     listCalls(ctx, "all"),
-    listThreads(ctx, "attention"),
+    listThreads(ctx, "all"),
     listWorkers(ctx, false),
     getUsage(ctx),
   ]);
@@ -274,23 +278,25 @@ export async function getOverview(ctx: Ctx): Promise<Overview> {
     week: {
       calls: weekCalls.length,
       afterHours: weekCalls.filter((k) => isAfterHours(k.created_at, c.timezone, c.business_hours)).length,
-      booked: weekJobs.filter((j) => j.scheduled_start).length,
+      booked: weekJobs.filter((j) => j.scheduled_start && j.status !== "cancelled").length,
       emergencies: weekJobs.filter((j) => j.urgency === "emergency").length,
     },
     callsToday: calls.filter((k) => inToday(k.created_at)).length,
-    jobsBookedToday: openJobs.filter((j) => inToday(j.created_at)).length,
+    jobsBookedToday: allJobs.filter((j) => inToday(j.created_at)).length,
     openEmergencies: openJobs.filter((j) => j.urgency === "emergency").length,
     needsCallback: openJobs.filter((j) => !j.scheduled_start && j.status === "new"),
-    emailsNeedingReply: threads,
-    todaysJobs: todaysJobs.filter((j) => j.status !== "cancelled"),
+    emailsNeedingReply: threads.filter(t => t.status === "needs_human"),
+    todaysJobs,
+    upcomingJobs: openJobs.filter(j => j.scheduled_start && new Date(j.scheduled_start) >= end &&
+      ["scheduled", "dispatched"].includes(j.status)).slice(0, 3),
     usage,
     setup: [
       { label: "Add your business hours", done: hasHours, href: "/dashboard/settings#hours" },
       { label: "Fill in your shop profile", done: !!(c.services_offered || c.pricing_policy), href: "/dashboard/profile" },
       { label: "Add your crew", done: workers.length > 0, href: "/dashboard/crew" },
       { label: "Get your Ringer number", done: !!c.ai_phone_number, href: "/dashboard/settings#phone" },
-      { label: "Turn on call forwarding", done: calls.length > 0, href: "/dashboard/settings#phone" },
-      { label: "Forward your business email", done: threads.length > 0 || ctx.preview, href: "/dashboard/settings#email" },
+      { label: "Receive your first call", done: calls.length > 0, href: "/dashboard/settings#phone" },
+      { label: "Receive your first email", done: threads.length > 0 || ctx.preview, href: "/dashboard/settings#email" },
     ],
   };
 }

@@ -143,3 +143,20 @@ test("missing address prompts for details without offering a slot",async()=>{
   assert.doesNotMatch(r.sent[0],/Unsafe draft|Monday/);
   assert.deepEqual(r.updates.at(-1).offered_slots,[]);
 });
+
+test("voice intake rejects malformed batches before processing any booking", async()=>{
+  let reads=0;
+  const post=load("app/api/voice/vapi/route","POST",{
+    process:{env:{VAPI_SERVER_SECRET:"test-only"}},
+    NextResponse:{json:(body,opts)=>opts.status},
+    supabaseAdmin:()=>{reads++;throw Error("unexpected database read")}
+  });
+  const send=(body,key="test-only")=>post({headers:{get:()=>key},json:async()=>JSON.parse(body)});
+  assert.equal(await send("{}", "wrong"),401);
+  for(const body of ["{","null","{}",'{"message":{}}']) assert.equal(await send(body),400);
+  const valid={id:"one",function:{name:"book_job",arguments:{}}};
+  for(const toolCallList of [null,{},[valid,null],[valid,{id:"two"}],[{...valid,id:""}]]){
+    assert.equal(await send(JSON.stringify({message:{type:"tool-calls",phoneNumber:{number:"+14165550123"},toolCallList}})),400);
+  }
+  assert.equal(reads,0);
+});

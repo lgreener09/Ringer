@@ -89,3 +89,50 @@ test("Google busy time removes the first offer from the local shop schedule",asy
   const offers=await findOpenSlots({id:"a",timezone:"UTC",business_hours:{thu:["08:00","18:00"]}},90,{days:0,now});
   assert.equal(offers[0].start,"2026-12-17T10:00:00.000Z");
 });
+
+test("Monday faucet visit skips Google busy time and checks it again before saving",async()=>{
+  const {shopCalendar}=load("voice/calendar",{},"shopCalendar");
+  const now=new Date("2026-12-21T06:00Z");
+  let until="11:00",error=null;
+  const query={select(){return this},eq(){return this},in(){return this},gte(){return this},lte(){return {data:[],error}}};
+  const {findOpenSlots,voiceSlotAvailable}=load("scheduling",{
+    shopCalendar,supabaseAdmin:()=>({from:()=>query}),fromZonedTime:s=>new Date(s+"Z"),
+    addDays:(d,n)=>new Date(+d+n*86400000),addMinutes:(d,n)=>new Date(+d+n*60000),
+    formatInTimeZone:(d,tz,fmt)=>fmt==="HH:mm"?d.toISOString().slice(11,16):d.toISOString().slice(0,10),
+    calendarBusy:async()=>[[Date.parse("2026-12-21T10:00Z"),Date.parse("2026-12-21T"+until+"Z")]]
+  },"findOpenSlots,voiceSlotAvailable");
+  const shop={id:"test",timezone:"UTC",business_hours:{mon:["08:00","17:00"]}};
+  const opts={now,days:0,fromTime:"10:00",onePerDay:false,before:"2026-12-21T13:00Z"};
+  const times=await findOpenSlots(shop,90,opts);
+  assert.deepEqual(times.map(t=>t.start.slice(11,16)),["11:00","12:00"]);
+  assert.equal(await voiceSlotAvailable(shop,times[0].start,90,undefined,now),true);
+  until="11:01";
+  assert.equal(await voiceSlotAvailable(shop,times[0].start,90,undefined,now),false);
+  assert.deepEqual(await findOpenSlots(shop,90,{...opts,stepMinutes:0}),[]);
+  error=new Error("unavailable");
+  await assert.rejects(findOpenSlots(shop,90,opts),/unavailable/);
+});
+
+test("Toronto overview uses consecutive local midnights even on 23 and 25 hour days",()=>{
+  const {shopCalendar}=load("voice/calendar",{},"shopCalendar");
+  const {todayRange}=load("dashboard/data",{shopCalendar,fromZonedTime:s=>s},"todayRange");
+  for(const [now,day,next] of [
+    ["2026-03-09T03:30Z","2026-03-08","2026-03-09"],
+    ["2026-11-02T04:30Z","2026-11-01","2026-11-02"],
+    ["2027-01-01T04:00Z","2026-12-31","2027-01-01"]
+  ]) assert.deepEqual(todayRange("America/Toronto",new Date(now)),[day+"T00:00:00",next+"T00:00:00"]);
+});
+
+test("today and upcoming lists exclude completed and cancelled visits",async()=>{
+  const {shopCalendar}=load("voice/calendar",{},"shopCalendar");
+  const {days}=shopCalendar("UTC");
+  const jobs=days.slice(0,2).flatMap(day=>["cancelled","done","scheduled","dispatched"].map(status=>({
+    status,scheduled_start:day.key+"T12:00:00Z"
+  })));
+  const {listJobs}=load("dashboard/data",{shopCalendar,fromZonedTime:s=>new Date(s+"Z"),previewData:()=>({jobs})},"listJobs");
+  for(const [i,tab] of ["today","upcoming"].entries()){
+    const rows=await listJobs({preview:true,company:{timezone:"UTC"}},tab);
+    assert.deepEqual(rows.map(j=>j.status).sort(),["dispatched","scheduled"]);
+    assert.ok(rows.every(j=>j.scheduled_start.startsWith(days[i].key)));
+  }
+});

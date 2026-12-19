@@ -25,11 +25,12 @@ const DAY_KEYS = ["sun", "mon", "tue", "wed", "thu", "fri", "sat"] as const;
 export async function findOpenSlots(
   company: CompanyHours,
   durationMinutes: number,
-  opts: { days?: number; max?: number; stepMinutes?: number; now?: Date; excludeJobId?: string; firstDay?: number; period?: string; fromTime?: string } = {},
+  opts: { days?: number; max?: number; stepMinutes?: number; now?: Date; excludeJobId?: string; firstDay?: number; period?: string; fromTime?: string; after?: string; before?: string; onePerDay?: boolean } = {},
 ): Promise<Slot[]> {
   const days = opts.days ?? 5;
   const max = opts.max ?? 3;
   const step = opts.stepMinutes ?? 60;
+  if (!Number.isFinite(step) || step < 1 || !Number.isFinite(durationMinutes) || durationMinutes <= 0) return [];
   const now = opts.now ?? new Date();
   const tz = company.timezone;
 
@@ -44,6 +45,8 @@ export async function findOpenSlots(
     .gte("scheduled_end", now.toISOString())
     .lte("scheduled_start", horizon.toISOString());
 
+  // Never advertise availability when the booking database cannot be read.
+  // Failing open here can double-book a customer.
   if (error) throw error;
   const busy = (jobs ?? [])
     .filter((j) => (!opts.excludeJobId || j.id !== opts.excludeJobId) && j.scheduled_start && j.scheduled_end)
@@ -72,6 +75,8 @@ export async function findOpenSlots(
       if (opts.period === "afternoon" && start < noon) continue;
       if (opts.excludeJobId && jobs?.some(j => j.id === opts.excludeJobId && new Date(j.scheduled_start).getTime() === +start)) continue;
       if (start < earliest || (requested && start < requested)) continue;
+      if (opts.after && +start <= Date.parse(opts.after)) continue;
+      if (opts.before && +start >= Date.parse(opts.before)) continue;
       if (busy.some(([bs, be]) => start < be && end > bs)) continue;
       slots.push({
         start: start.toISOString(),
@@ -79,7 +84,7 @@ export async function findOpenSlots(
         label: formatInTimeZone(start, tz, "EEE MMM d, h:mm a"),
       });
       // Spread offers out: at most one slot per day keeps the choice simple for customers.
-      break;
+      if (opts.onePerDay !== false) break;
     }
   }
   return slots;
@@ -103,6 +108,7 @@ export async function voiceSlotAvailable(company: CompanyHours, iso: string, dur
 export async function isSlotFree(companyId: string, startIso: string, durationMinutes: number, excludeJobId?: string): Promise<boolean> {
   const start = new Date(startIso);
   const end = addMinutes(start, durationMinutes);
+  if (!Number.isFinite(start.getTime()) || !Number.isFinite(durationMinutes) || durationMinutes <= 0) return false;
   let query = supabaseAdmin()
     .from("jobs")
     .select("id", { count: "exact", head: true })

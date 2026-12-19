@@ -17,10 +17,10 @@ const identity = load("voice/identity", {
 const {shopCalendar} = load("voice/calendar", {}, "shopCalendar");
 const caller = "+14165550123", shop = { id:"a", is_demo:true, timezone:"America/Toronto" };
 const now = new Date("2026-12-16T19:00:00Z"), slot = "2026-12-18T15:00:00.000Z";
-function fixture() {
+function fixture(config = {}) {
   const customers = [{id:"one",name:"Liam",phone:"(416) 555-0123",company_id:"a"}];
   const job = {id:"j1",source:"call",status:"scheduled",urgency:"routine",company_id:"a",customer_id:"one",
-    scheduled_start:"2026-12-17T19:00:00.000Z",scheduled_end:"2026-12-17T20:30:00.000Z"};
+    scheduled_start:config.start || "2026-12-17T19:00:00.000Z",scheduled_end:config.end || "2026-12-17T20:30:00.000Z"};
   const jobs = [job];
   const db = {from(table) {
     const rows = table === "customers" ? customers : jobs;
@@ -38,8 +38,11 @@ function fixture() {
   }};
   const deps = {syncAfter:()=>{}, ...identity, shopCalendar, supabaseAdmin:()=>db, getPlan:()=>({features:{booking:true}}),
     getTradePack:()=>({}),getJobType:()=>({label:"Drain"}),formatLocal:t=>t,
-    voiceSlotAvailable:async(_,iso)=>iso===slot,
-    findOpenSlots:async()=>[{start:slot,label:"Friday 10 AM"}]};
+    voiceSlotAvailable:async(_,iso)=>(config.slots || [slot]).includes(iso),
+    findOpenSlots:async(_company,_duration,opts={})=> (config.slots || [slot])
+      .filter(start=> !opts.before || Date.parse(start)<Date.parse(opts.before))
+      .filter(start=> !opts.after || Date.parse(start)>Date.parse(opts.after))
+      .slice(0,opts.max || 3).map(start=>({start,label:"Open"}))};
   const {manageVisit}=load("voice/returning",deps,"manageVisit");
   const {upsertCustomer}=load("jobs",deps,"upsertCustomer");
   const code=identity.bookingCode("a","j1",caller);
@@ -57,7 +60,7 @@ test("shared number separates names, reuses formatted variants",async()=>{
 });
 test("tenant, phone, name, reference and demo boundaries",async()=>{
   const {call}=fixture();
-  assert.match(await call(),/2026-12-17/);
+  assert.match(await call(),/Thursday, December 17, at 2 PM/);
   assert.match(await call({action:"repeat_issue"}),/Drain/);
   for(const value of [await call({name:"Dan"}),await call({code:"123"}),await call({},"",{...shop,id:"b"}),
     await call({},"",shop,"anonymous"),await call({},"",shop,"+14165550124"),await call({},"",{...shop,is_demo:false})])
@@ -65,9 +68,13 @@ test("tenant, phone, name, reference and demo boundaries",async()=>{
 });
 test("move preserves duration and requires the same call and an offered slot",async()=>{
   const {call,job}=fixture(), args={action:"move",slot};
-  const result=await call({action:"options",day:"2026-12-18"});
+  const availability=await call({action:"options",day:"2026-12-18"});
+  assert.match(availability,/One matching opening: Friday, December 18, at 10 AM/);
+  assert.doesNotMatch(availability,/Should I move/);
+  assert.equal(job.scheduled_start,"2026-12-17T19:00:00.000Z");
+  const result=await call(args);
   const question=result.split('"')[1];
-  assert.match(question,/Thursday.*2 PM.*Friday.*10 AM/);
+  assert.match(question,/Thursday, December 17, at 2 PM.*Friday, December 18, at 10 AM/);
   assert.doesNotMatch(question,/move [0-9]/);
   assert.match(await call({...args,slot:"2026-12-18T16:00:00.000Z"}),/unavailable/);
   const commit={...args,commit:true};
@@ -87,7 +94,7 @@ test("no, corrections, wrong time and unrelated confirmations never move a visit
     assert.match(await call({...args,commit:true},turns),/No change/);
   }
   assert.equal(job.scheduled_start,"2026-12-17T19:00:00.000Z");
-  const spoken=question.replace("17","seventeenth").replace("18","eighteenth").replace("10 AM","ten a.m.");
+  const spoken=question;
   assert.match(await call({...args,commit:true},[{role:"tool",content:result},{role:"assistant",content:spoken},{role:"user",content:"Yep, please!"}]),/moved/);
 });
 test("cancellation needs caller speech and cannot be repeated",async()=>{
@@ -103,4 +110,66 @@ test("never change emergency, dispatched or past jobs",async()=>{
     const {job,call}=fixture();Object.assign(job,change);
     assert.match(await call({action:"cancel"}),/cannot be changed/);
   }
+});
+
+test("spoken dates are stable across ordinal days and Toronto timezone",()=>{
+  const {spokenDate}=load("voice/returning",{},"spokenDate");
+  const cases=[
+    ["2026-12-21T16:00:00Z","Monday, December 21, at 11 AM"],
+    ["2026-12-24T13:00:00Z","Thursday, December 24, at 8 AM"],
+    ["2026-12-01T15:30:00Z","Tuesday, December 1, at 10:30 AM"],
+    ["2026-07-21T15:00:00Z","Tuesday, July 21, at 11 AM"],
+  ];
+  for(const [iso,expected] of cases) assert.equal(spokenDate(iso,"America/Toronto"),expected);
+});
+test("earlier and later offers respect existing appointment time",async()=>{
+  const {call}=fixture();
+  const earlier=await call({action:"options",day:"2026-12-18",direction:"earlier"});
+  assert.match(earlier,/No matching time/);
+  const later=await call({action:"options",day:"2026-12-18",direction:"later"});
+  assert.match(later,/Friday, December 18/);
+});
+
+test("same_day resolves the verified appointment date without guessing",async()=>{
+  const {call}=fixture();
+  const answer=await call({action:"options",day:"same_day",direction:"earlier"});
+  assert.match(answer,/No matching time/);
+  assert.doesNotMatch(answer,/Friday the eighteenth/);
+});
+test("caller-facing verification and cancellation do not announce demo mode",async()=>{
+  const {call}=fixture();
+  const lookup=await call();
+  const cancel=await call({action:"cancel"});
+  assert.match(lookup,/Verified appointment/);
+  assert.doesNotMatch(lookup,/demo/i);
+  assert.doesNotMatch(cancel,/demo/i);
+});
+
+test("real Monday booking: same-day earlier offers only earlier slots and refusal preserves booking",async()=>{
+  const original="2026-12-21T16:00:00.000Z";
+  const early="2026-12-21T13:00:00.000Z";
+  const late="2026-12-21T18:00:00.000Z";
+  const {call,job}=fixture({start:original,end:"2026-12-21T17:30:00.000Z",slots:[early,late]});
+  const offer=await call({action:"options",day:"same_day",direction:"earlier"});
+  assert.match(offer,/Monday, December 21, at 8 AM/);
+  assert.doesNotMatch(offer,/1 PM/);
+  assert.match(await call({action:"move",slot:early,commit:true},"No, keep my appointment"),/No change/);
+  assert.equal(job.scheduled_start,original);
+  const later=await call({action:"options",day:"same_day",direction:"later"});
+  assert.match(later,/Monday, December 21, at 1 PM/);
+  assert.doesNotMatch(later,/8 AM/);
+});
+
+test("earlier options search beyond later slots, and exact later opening can be proposed",async()=>{
+  const original="2026-12-21T16:00:00.000Z";
+  const later1="2026-12-21T18:00:00.000Z";
+  const later2="2026-12-21T19:00:00.000Z";
+  const later3="2026-12-21T20:00:00.000Z";
+  const earlier="2026-12-21T14:00:00.000Z";
+  const {call}=fixture({start:original,end:"2026-12-21T17:30:00.000Z",
+    slots:[later1,later2,later3,earlier]});
+  const result=await call({action:"options",day:"same_day",direction:"earlier"});
+  assert.match(result,/Monday, December 21, at 9 AM/);
+  assert.doesNotMatch(result,/1 PM/);
+  assert.match(await call({action:"move",slot:later3}),/Monday, December 21, at 3 PM/);
 });

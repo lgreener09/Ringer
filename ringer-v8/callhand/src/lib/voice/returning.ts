@@ -1,7 +1,7 @@
 import { syncAfter } from "@/lib/google/sync";
 import { supabaseAdmin } from "@/lib/supabase/admin";
 import type { CompanyRow } from "@/lib/jobs";
-import { findOpenSlots, formatLocal, voiceSlotAvailable } from "@/lib/scheduling";
+import { findOpenSlots, voiceSlotAvailable } from "@/lib/scheduling";
 import { getJobType, getTradePack } from "@/lib/trade-packs";
 import { getPlan } from "@/lib/plans";
 import { shopCalendar } from "./calendar";
@@ -14,16 +14,17 @@ export const returningTool = {
   type: "function",
   function: {
     name: "manage_visit",
-    description: "Verify one demo visit. Never guess credentials. For changes, first prepare then commit after explicit confirmation of the exact change.",
+    description: "Verify an existing appointment. Never guess credentials. For changes, first prepare then commit after explicit confirmation of the exact change.",
     parameters: {
       type: "object",
       properties: {
         action: { type: "string", enum: ["lookup", "repeat_issue", "options", "move", "cancel"] },
         name: { type: "string", description: "Name supplied by caller" },
         code: { type: "string", description: "Eight digits supplied by caller, including leading zeros" },
-        day: { type: "string", description: "For options: today, tomorrow, next_week or YYYY-MM-DD" },
+        day: { type: "string", description: "For options: same_day (existing appointment date), today, tomorrow, next_week or YYYY-MM-DD" },
         from_time: { type: "string", description: "For a specific time use local HH:mm (24-hour). Finds that start or the next later opening on each requested day." },
         period: { type: "string", enum: ["morning", "afternoon"] },
+        direction: { type: "string", enum: ["earlier", "later", "any"], description: "For options: earlier or later than the existing appointment, if caller specifies" },
         slot: { type: "string", description: "For move: exact ISO start from options" },
         commit: { type: "boolean", description: "True only after a fresh yes to the move question or the exact cancellation phrase" },
       },
@@ -36,14 +37,21 @@ export const returningInstructions = `
 RETURNING CALLERS (after immediate safety redirects, before routine intake)
 For an existing appointment or recurring issue, ask for their booking name, then their eight-digit booking code in separate turns. Use manage_visit with the caller's exact answers. Never hint at a match, name, phone, address or time before verification. Missing code or different phone: refer to the shop. Never use book_job to change a visit.
 For an inquiry use lookup. For a repeat problem use repeat_issue and ask whether it is the same issue. Recheck current safety and urgency. Only start a new intake if they explicitly want a separate job.
-When asked to reschedule, use options with the requested day and from_time for a specific local time. If multiple choices, ask which one and call move without commit for the chosen ISO slot. Whenever the tool returns a move question, ask it exactly once, word for word. Never speak internal fields or ask for numbers to move. STOP. Only after a direct yes to that question, call move with the exact proposed slot and commit true. A correction, question or refusal never counts. If they change their mind, leave the appointment alone. If the check fails, offer a fresh proposal.
+When asked about earlier or later openings, use options with direction="earlier" or "later". If the caller means the booked day use day="same_day". For a specific local time also use from_time. Offer only matching openings. An availability question never authorizes a change. When they select a time, call move without commit for its exact ISO slot. Read the returned move question once, verbatim, then wait. Only a new direct yes to that question permits move with that slot and commit true. Never read internal fields aloud. A correction, question or refusal does not count.
+If they decline, say "No problem. Your appointment is unchanged." If asked to rename a booking, say "The office can help update the booking name." Do not repeat the appointment details in either case. Answer a time-only question with just the time. Say goodbye once.
 For cancellation use cancel without commit. Read the returned cancellation request and STOP. Only after the caller speaks that phrase in a separate turn repeat cancel with commit true. Only confirm a change after explicit tool success. Never promise texts or a real dispatch.`;
 
 function spokenDate(iso: string, timeZone: string) {
-  const fmt = new Intl.DateTimeFormat("en-US", {
-    timeZone, weekday: "long", month: "long", day: "numeric", hour: "numeric", minute: "2-digit",
-  });
-  return fmt.format(new Date(iso)).replace(":00", "").replace(/\s+/g, " ");
+  const date = new Date(iso);
+  const parts = new Intl.DateTimeFormat("en-US", {
+    timeZone, weekday: "long", month: "long", day: "numeric",
+    hour: "numeric", minute: "2-digit", hour12: true,
+  }).formatToParts(date);
+  const part = (type: string) => parts.find(p => p.type === type)?.value ?? "";
+  const day = Number(part("day"));
+  const minute = part("minute");
+  const time = minute === "00" ? part("hour") : `${part("hour")}:${minute}`;
+  return `${part("weekday")}, ${part("month")} ${day}, at ${time} ${part("dayPeriod")}`;
 }
 
 // Compare the actual readback, allowing TTS to spell out day numbers and hours.
@@ -93,22 +101,26 @@ export async function manageVisit(company: CompanyRow, args: Args, caller: strin
   const job = matches[0];
   const type = getJobType(getTradePack(company.trade_pack), job.job_type);
   if (args.action === "repeat_issue") {
-    return `Verified demo visit for ${type.label}. Ask if this is the same issue. No new job created.`;
+    return `Verified visit for ${type.label}. Ask if this is the same issue. No new job created.`;
   }
   const start = Date.parse(job.scheduled_start);
-  const current = Number.isFinite(start) ? formatLocal(job.scheduled_start, company.timezone) : "";
+  const current = Number.isFinite(start) ? spokenDate(job.scheduled_start, company.timezone) : "";
   if (args.action === "lookup") {
     return job.status === "scheduled" && current && start > +now
-      ? `Verified demo appointment: ${current}.`
-      : `Verified demo job status: ${job.status}. No upcoming scheduled time to confirm.`;
+      ? `Verified appointment: ${current}.`
+      : `Verified job status: ${job.status}. No upcoming scheduled time to confirm.`;
   }
   if (job.status !== "scheduled" || job.urgency === "emergency" || !(start > +now))
     return "This visit cannot be changed by phone. Contact the shop.";
   const duration = (Date.parse(job.scheduled_end) - start) / 60000;
   if (!(duration > 0 && duration <= 1440)) return denied;
   const { days, monday } = shopCalendar(company.timezone, now);
-  const slots = (firstDay: number, last: number, period?: string) =>
-    findOpenSlots(company, duration, { now, excludeJobId: job.id, firstDay, days: last, period, fromTime: args.from_time });
+  const slots = (firstDay: number, last: number, period?: string, direction?: string) =>
+    findOpenSlots(company, duration, { now, excludeJobId: job.id, firstDay, days: last, period,
+      fromTime: args.from_time, max: 3, onePerDay: !direction,
+      ...(direction === "earlier" ? { before: job.scheduled_start } : {}),
+      ...(direction === "later" ? { after: job.scheduled_start } : {}),
+    });
   const minute = Math.floor(+now / 60000);
   function proposal(target: string) {
     const question = `Should I move your appointment from ${spokenDate(job.scheduled_start, company.timezone)} to ${spokenDate(target, company.timezone)}?`;
@@ -118,13 +130,19 @@ export async function manageVisit(company: CompanyRow, args: Args, caller: strin
     return { question, receipts, prompt: `No change yet. Ask exactly: "${question}" Wait for yes. Internal only: slot=${target} move-ref=${receipts[0]}` };
   }
   if (args.action === "options") {
-    const day = args.day;
+    const day = args.day === "same_day"
+      ? shopCalendar(company.timezone, new Date(start)).days[0].key : args.day;
     const first = !day || day === "today" ? 0 : day === "tomorrow" ? 1
       : day === "next_week" ? monday : days.findIndex(d => d.key === day);
     if (first < 0) return "Ask for a day within the next two weeks.";
-    const offers = await slots(first, day === "next_week" ? monday + 6 : day ? first : 5, args.period);
-    if (offers.length === 1) return proposal(offers[0].start).prompt;
-    return offers.length ? "No change yet. Offer: " + offers.map(s => s.label + " = " + s.start).join("; ")
+    const available = await slots(first, day === "next_week" ? monday + 6 : day ? first : 5, args.period,
+      args.direction === "earlier" || args.direction === "later" ? args.direction : undefined);
+    const offers = available.filter(s => args.direction === "earlier" ? Date.parse(s.start) < start
+      : args.direction === "later" ? Date.parse(s.start) > start : true);
+    // Offer availability first; only ask for move confirmation after the caller selects a slot.
+    // This prevents a simple availability question from becoming an unsolicited move proposal.
+    if (offers.length === 1) return `No change yet. One matching opening: ${spokenDate(offers[0].start, company.timezone)} = ${offers[0].start}. Ask whether the caller wants this time. If yes, call move with commit=false to prepare the exact confirmation question.`;
+    return offers.length ? "No change yet. Offer: " + offers.map(s => spokenDate(s.start, company.timezone) + " = " + s.start).join("; ")
       : "No matching time. Original booking unchanged.";
   }
   const action = args.action;
@@ -147,7 +165,7 @@ export async function manageVisit(company: CompanyRow, args: Args, caller: strin
       company.id, callId, phone, job.id, job.scheduled_start, action, target, String(bucket),
     ], 4);
     if (String(args.commit) !== "true")
-      return `No change yet. To cancel the demo appointment for ${current}, please say "${action} ${challenge(minute).split("").join(" ")}". Wait for a new reply.`;
+      return `No change yet. To cancel the appointment for ${current}, please say "${action} ${challenge(minute).split("").join(" ")}". Wait for a new reply.`;
     // Fail closed when Vapi does not provide caller speech. Never trust a model-supplied yes.
     const last = [...messages].reverse().find(m => ["user", "bot", "assistant"].includes(m.role ?? ""));
     if (last?.role !== "user") return "No change. Wait for explicit spoken confirmation.";
@@ -163,5 +181,5 @@ export async function manageVisit(company: CompanyRow, args: Args, caller: strin
     .eq("urgency", job.urgency).eq("source", "call").select("id").maybeSingle();
   if (changed.error || !changed.data) return "Could not confirm a change. Look up the visit again.";
   syncAfter(company.id, job.id);
-  return target ? `Demo appointment moved to ${formatLocal(target, company.timezone)}.` : "Demo appointment cancelled.";
+  return target ? `Appointment moved to ${spokenDate(target, company.timezone)}.` : "Appointment cancelled.";
 }

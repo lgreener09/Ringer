@@ -1,3 +1,4 @@
+import { shopCalendar } from "@/lib/voice/calendar";
 import Link from "next/link";
 import { formatInTimeZone } from "date-fns-tz";
 import { formatDistanceToNowStrict } from "date-fns";
@@ -11,10 +12,9 @@ export function fmtTime(iso: string, tz: string) {
 }
 export function fmtDay(iso: string, tz: string) {
   const d = formatInTimeZone(new Date(iso), tz, "yyyy-MM-dd");
-  const today = formatInTimeZone(new Date(), tz, "yyyy-MM-dd");
-  const tomorrow = formatInTimeZone(new Date(Date.now() + 86_400_000), tz, "yyyy-MM-dd");
-  if (d === today) return "Today";
-  if (d === tomorrow) return "Tomorrow";
+  const { days } = shopCalendar(tz);
+  if (d === days[0].key) return "Today";
+  if (d === days[1].key) return "Tomorrow";
   return formatInTimeZone(new Date(iso), tz, "EEE MMM d");
 }
 export function fmtWhen(iso: string, tz: string) {
