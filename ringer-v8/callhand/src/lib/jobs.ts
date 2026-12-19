@@ -4,7 +4,7 @@ import { getTradePack, getJobType, type Urgency } from "@/lib/trade-packs";
 import { formatLocal } from "@/lib/scheduling";
 import { getPlan } from "@/lib/plans";
 import { sendCustomerText } from "@/lib/customer-texts";
-import { queueDispatch } from "@/lib/notification-outbox";
+import { queueDispatch, processNotificationOutbox } from "@/lib/notification-outbox";
 
 export interface CompanyRow {
   id: string;
@@ -191,6 +191,10 @@ export async function createJobFromIntake(company: CompanyRow, intake: Intake) {
   } catch {
     console.error("Owner notification failed after job creation", job.id);
   }
+
+  // Attempt queued alerts immediately; cron retries failed deliveries.
+  try { await processNotificationOutbox(25); }
+  catch { console.error("Immediate notification delivery failed", { jobId: job.id }); }
 
   // Text the homeowner: booking confirmation, or receipt for emergencies.
   const textJob = {
