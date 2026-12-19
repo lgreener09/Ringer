@@ -144,13 +144,14 @@ export async function POST(req: Request) {
       // Missed-call text-back: the caller hung up before we got their details.
       const caller = msg.call?.customer?.number ?? msg.customer?.number ?? null;
       const ownPhones = [company.owner_phone, company.oncall_phone].filter(Boolean);
-      if (caller && !ownPhones.includes(caller) && msg.endedReason === "customer-ended-call" && (msg.durationSeconds ?? 0) < 90) {
-        const { data: row } = await supabaseAdmin()
+      if (!company.is_demo && msg.call?.id && caller && !ownPhones.includes(caller) && msg.endedReason === "customer-ended-call" && (msg.durationSeconds ?? 0) < 90) {
+        const { data: row, error: lookupError } = await supabaseAdmin()
           .from("calls")
           .select("job_id")
+          .eq("company_id", company.id)
           .eq("vapi_call_id", msg.call?.id ?? "")
           .maybeSingle();
-        if (!row?.job_id) await sendCustomerText(company, "missed_call", null, caller);
+        if (!lookupError && row && !row.job_id) await sendCustomerText(company, "missed_call", null, caller);
       }
       // Usage alerts (80/100/150%) and Stripe overage reporting.
       await afterCallUsage(company);
