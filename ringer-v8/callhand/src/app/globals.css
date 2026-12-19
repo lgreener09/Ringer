@@ -197,3 +197,29 @@ input[type="checkbox"] { width: 18px; height: 18px; min-height: 0; padding: 0; a
 
 /* Login / onboarding pages (no shell) */
 .wrap { max-width: 960px; margin: 0 auto; padding: 24px 16px 64px; }
+
+/* Keep setup links, long names and job controls usable on narrow screens. */
+.setup-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+.mobile-shop-link { display: none; }
+.app .topbar-title, .app .item-title, .app .card { overflow-wrap: anywhere; }
+.app section[id] { scroll-margin-top: 86px; }
+.app :is(input, select, textarea, fieldset, .card, .stack, .stack-lg) { min-width: 0; }
+.app :is(input, select, textarea, a, button):focus-visible { outline: 3px solid var(--brand); outline-offset: 3px; }
+.app .side a:focus-visible { outline-color: white; outline-offset: -3px; }
+@media (max-width: 900px) {
+  .app { grid-template-columns: minmax(0, 1fr); }
+  .app .side, .app .side nav { min-width: 0; }
+  .app .mobile-shop-link { display: block; width: fit-content; padding: 6px 0; font-size: .875rem; }
+  .app .nav-link, .app .btn { min-height: 44px; }
+  .app section[id] { scroll-margin-top: 120px; }
+}
+@media (max-width: 640px) {
+  .app .hours-row { grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); gap: 8px; }
+  .app .hours-row label { grid-column: 1 / -1; min-height: 32px; }
+  .app .hours-row input[type="time"] { padding: 8px 4px; }
+  .app .btn { max-width: 100%; white-space: normal; text-align: center; }
+  .app .field-grid, .app .grid-2, .app .grid-3 { grid-template-columns: minmax(0, 1fr); }
+  .app .item-side, .app .card-head { flex-wrap: wrap; }
+  .app .stats { gap: 10px; margin-bottom: 0; }
+  .app .stat { padding: 12px; }
+}

@@ -44,7 +44,7 @@ export default async function JobDetail({
     process.env.VAPI_SERVER_SECRET && job.customer?.phone && phoneKey(job.customer.phone)
     ? bookingCode(ctx.company.id, job.id, job.customer.phone) : null;
   const jobType = getJobType(getTradePack(ctx.company.trade_pack), job.job_type);
-  const canText = !ctx.preview && smsConfigured();
+  const canText = !ctx.preview && !ctx.company.is_demo && smsConfigured();
   const closed = job.status === "done" || job.status === "cancelled";
 
   return (
@@ -98,7 +98,9 @@ export default async function JobDetail({
         </div>
       )}
       {sp.sms === "accepted" && <div className="alert-box ok" role="status">Assignment saved. Twilio accepted the text. Delivery is unconfirmed.</div>}
-      {(sp.sms === "failed" || sp.sms === "unknown") && <div className="alert-box err" role="alert">Assignment saved. Could not confirm the text. Check Twilio before retrying.</div>}
+      {(sp.sms === "unknown") && <div className="alert-box err" role="alert">Assignment saved. Could not confirm the text. Check Twilio before retrying.</div>}
+      {sp.sms === "failed" && <div className="alert-box err" role="alert">Assignment saved. The job text failed. Check the mobile number before trying again.</div>}
+      {sp.sms === "demo" && <div className="alert-box info" role="status">Assignment saved. Demo shops do not send crew texts.</div>}
       {sp.sms === "unconfigured" && <div className="alert-box info">Assignment saved. Texting is not configured.</div>}
 
       <div className="grid-3">

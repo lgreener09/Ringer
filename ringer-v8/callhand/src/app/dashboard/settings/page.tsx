@@ -1,3 +1,4 @@
+import { smsConfigured } from "@/lib/notify";
 import { GoogleCalendar } from "./google-calendar";
 import { getCtx } from "@/lib/dashboard/data";
 import { inboundAddress } from "@/lib/email";
@@ -19,7 +20,8 @@ const DAYS = [
 
 export default async function Settings({ searchParams }: { searchParams: Promise<{ saved?: string; error?: string; demo?: string; welcome?: string; calendar?: string }> }) {
   const sp = await searchParams;
-  const { company: c, preview } = await getCtx();
+  const { company: c, preview, role } = await getCtx();
+  const texting = !preview && !c.is_demo && smsConfigured();
   let address = "";
   try {
     address = inboundAddress(c.slug);
@@ -30,9 +32,15 @@ export default async function Settings({ searchParams }: { searchParams: Promise
   return (
     <div className="stack-lg" style={{ maxWidth: 860 }}>
       <PageHead title="Settings" sub="How your line answers, when it books, and where texts go." />
-      {sp.welcome && <div className="alert-box info">You&apos;re set up. Add your hours and crew, then connect your phone and email below.</div>}
+      {sp.welcome && <div className="alert-box info"><strong>Your shop is saved.</strong>
+        <p>Start with your booking hours. Then connect your calendar and add the people who handle jobs.</p>
+        <nav className="row" aria-label="Shop setup">
+          <a className="btn secondary sm" href="#hours">Review hours</a>
+          <a className="btn secondary sm" href="#calendar">Calendar</a>
+          <Link className="btn secondary sm" href="/dashboard/crew">Add crew</Link>
+        </nav></div>}
       <Notice sp={sp} />
-      <GoogleCalendar companyId={c.id} preview={preview} result={sp.calendar} />
+      <GoogleCalendar companyId={c.id} preview={preview} owner={role === "owner" && !preview} result={sp.calendar} />
 
       <section id="phone" className="card stack">
         <h2>Your phone line</h2>
@@ -48,7 +56,7 @@ export default async function Settings({ searchParams }: { searchParams: Promise
             </ol>
           </>
         ) : (
-          <p className="muted" style={{ margin: 0 }}>We&apos;re setting up your number. You&apos;ll get a text when it&apos;s ready.</p>
+          <p className="muted" style={{ margin: 0 }}>No Ringer number assigned yet. Wait until your number appears here before turning on call forwarding.</p>
         )}
       </section>
 
@@ -86,16 +94,19 @@ export default async function Settings({ searchParams }: { searchParams: Promise
 
         <section className="stack">
           <h2>Where texts go</h2>
+          {!texting && <div className="alert-box info" role="status">
+            <strong>Automatic texts are off.</strong> {preview || c.is_demo ? "This shop is in demo mode." : "Text messaging has not been configured."} You can still save preferences and copy job details from the Crew section of a job.
+          </div>}
           <div className="field-grid">
             <div>
               <label htmlFor="owner">Owner mobile</label>
-              <input id="owner" name="owner_phone" type="tel" defaultValue={c.owner_phone ?? ""} />
-              <p className="hint">Gets a one-line summary of every job and usage alerts.</p>
+              <input id="owner" name="owner_phone" type="tel" placeholder="416 555 0123" defaultValue={c.owner_phone ?? ""} />
+              <p className="hint">Used for job summaries and usage alerts when texting is enabled.</p>
             </div>
             <div>
               <label htmlFor="oncall">On-call mobile</label>
-              <input id="oncall" name="oncall_phone" type="tel" defaultValue={c.oncall_phone ?? ""} />
-              <p className="hint">Gets emergencies right away, and live transfers.</p>
+              <input id="oncall" name="oncall_phone" type="tel" placeholder="416 555 0123" defaultValue={c.oncall_phone ?? ""} />
+              <p className="hint">Used for urgent alerts and live transfers when enabled.</p>
             </div>
           </div>
         </section>
@@ -145,7 +156,7 @@ export default async function Settings({ searchParams }: { searchParams: Promise
           <div>
             <h2>Booking hours</h2>
             <p className="muted" style={{ margin: "4px 0 0" }}>
-              Ringer answers 24/7, but only books routine jobs inside these hours. Emergencies always go to on-call.
+              Routine bookings use these hours in {c.timezone}. Uncheck a day to close it. Emergency requests follow your on-call settings.
             </p>
           </div>
           {DAYS.map(([key, label]) => {

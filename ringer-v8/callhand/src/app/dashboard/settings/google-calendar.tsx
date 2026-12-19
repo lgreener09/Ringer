@@ -1,6 +1,5 @@
 import { config } from "@/lib/google/client";
 import { supabaseAdmin } from "@/lib/supabase/admin";
-import { supabaseServer } from "@/lib/supabase/server";
 
 const notices: Record<string,string> = {
   error: "Connection failed. Check the account permissions and try again.",
@@ -20,14 +19,11 @@ async function state(companyId:string) {
   if (error) throw error;
   return {connected:true,pending:count??0};
 }
-export async function GoogleCalendar({companyId,preview,result}:{companyId:string;preview:boolean;result?:string}) {
-  const membership=preview ? null : (await (await supabaseServer()).from("company_members")
-    .select("role").eq("company_id",companyId).maybeSingle()).data;
-  const owner=membership?.role==="owner";
+export async function GoogleCalendar({companyId,preview,owner,result}:{companyId:string;preview:boolean;owner:boolean;result?:string}) {
   const status=owner ? await state(companyId).catch(()=>null) : null;
   return <section className="card stack" id="calendar">
     <h2>Google Calendar</h2>
-    {result && Object.hasOwn(notices,result) && <div role="status" className="alert-box info">{notices[result]}</div>}
+    {owner && result && Object.hasOwn(notices,result) && (result !== "connected" || status?.connected) && (result !== "disconnected" || status?.connected === false) && <div role="status" className="alert-box info">{notices[result]}</div>}
     <p style={{margin:0}}>Ringer checks busy times on your primary Google Calendar. New and upcoming appointments include customer contact details, the service address and job notes. Move or cancel jobs in Ringer to update Google.</p>
     {preview ? <p>Sign in to your shop to connect.</p> : !owner ? <p>Only the shop owner can manage this connection.</p>
     : !status ? <p className="muted">Calendar setup is pending. Contact Ringer to enable it.</p>

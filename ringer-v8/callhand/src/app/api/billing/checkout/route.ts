@@ -10,8 +10,12 @@ export async function POST(req: Request) {
   if (role !== "owner") return NextResponse.json({ error: "Shop owner required" }, { status: 403 });
   const form = await req.formData();
   const plan = String(form.get("plan") ?? "") as PlanId;
-  if (!PLANS[plan]) return NextResponse.json({ error: "unknown plan" }, { status: 400 });
+  if (!Object.hasOwn(PLANS, plan)) return NextResponse.json({ error: "unknown plan" }, { status: 400 });
 
+  if (company.subscription_status === "active" || company.subscription_status === "past_due" ||
+      (company.stripe_subscription_id && company.subscription_status !== "canceled")) {
+    return NextResponse.json({ error: "Manage the existing subscription in billing." }, { status: 409 });
+  }
   const appUrl = process.env.NEXT_PUBLIC_APP_URL ?? new URL(req.url).origin;
   const s = stripe();
 
@@ -23,7 +27,12 @@ export async function POST(req: Request) {
       metadata: { company_id: company.id, created_by: userId },
     });
     customerId = customer.id;
-    await supabaseAdmin().from("companies").update({ stripe_customer_id: customerId }).eq("id", company.id);
+    const linked = await supabaseAdmin().from("companies")
+      .update({ stripe_customer_id: customerId }).eq("id", company.id)
+      .is("stripe_customer_id", null).select("id").maybeSingle();
+    if (linked.error || !linked.data) {
+      return NextResponse.json({ error: "Could not link billing. Refresh before retrying." }, { status: 503 });
+    }
   }
 
   const lineItems: { price: string; quantity?: number }[] = [{ price: basePriceId(plan), quantity: 1 }];
@@ -43,5 +52,6 @@ export async function POST(req: Request) {
     cancel_url: `${appUrl}/dashboard/billing`,
   });
 
-  return NextResponse.redirect(session.url!, 303);
+  if (!session.url) return NextResponse.json({ error: "Checkout unavailable." }, { status: 503 });
+  return NextResponse.redirect(session.url, 303);
 }

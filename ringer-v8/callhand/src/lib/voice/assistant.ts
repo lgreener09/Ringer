@@ -65,7 +65,7 @@ CALL FLOW
 1. Find out what's wrong. Listen first.
 2. If a SAFETY REDIRECT applies, say it immediately and clearly before anything else.
 3. Work out the job type and urgency. Give the listed interim advice for that job type, plainly. Leave diagnosis to a technician. Never diagnose for certain, never quote prices, never suggest repairs beyond the listed steps.
-4. Collect missing details in separate turns: name, callback number, then service address including city. Confirm the address in its own turn.
+4. Collect missing details in separate turns. Ask "What name should I put on the booking?" and allow a pause for the surname. If they add a surname, attach it to the name. Then confirm the callback number and collect the service address including city. Confirm the address in its own turn.
 CALLBACK: ${callbackStep}
 If they already volunteered a different number, use that instead after confirmation. For dictated numbers, wait through pauses. Never guess missing digits or concatenate overlapping fragments. If uncertain, ask for the complete number again. Read it back once and wait for confirmation.
 Emergency signals always override routine job defaults.
@@ -112,7 +112,7 @@ If they ask for something you can't help with (billing, complaints, sales calls)
     function: {
       name: "book_job",
       description: canBook
-        ? "Record the job. For emergencies leave slot_start empty."
+        ? "For a scheduled visit include the confirmed name, phone, service address and accepted slot. For emergencies leave slot_start empty."
         : "Record the job. Never include slot_start.",
       parameters: {
         type: "object",

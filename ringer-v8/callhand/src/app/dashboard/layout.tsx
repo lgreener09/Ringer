@@ -67,7 +67,10 @@ export default async function DashboardLayout({ children }: { children: React.Re
           </div>
         )}
         <header className="topbar">
-          <span className="topbar-title">{company.name}</span>
+          <div className="topbar-title">
+            {company.name}
+            {ctx.multiple && <Link href="/choose-shop" className="mobile-shop-link">Switch shop</Link>}
+          </div>
           <Link href="/dashboard/jobs/new" className="btn sm">
             <Icon name="plus" size={16} /> New job
           </Link>

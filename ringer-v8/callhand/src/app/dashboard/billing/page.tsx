@@ -23,12 +23,15 @@ export default async function Billing({ searchParams }: { searchParams: Promise<
   const usage = await getUsage(ctx);
   const barColor = usage.percent >= 100 ? "var(--emergency)" : usage.percent >= 80 ? "var(--urgent)" : "var(--brand)";
   const hasStripe = !!company.stripe_customer_id;
-  const subscribed = company.subscription_status === "active" || company.subscription_status === "past_due";
+  const subscribed = company.subscription_status === "active" || company.subscription_status === "past_due" ||
+    (!!company.stripe_subscription_id && company.subscription_status !== "canceled");
 
   return (
     <div className="stack-lg">
       <PageHead title="Plan & billing" sub="Your plan, minutes used this month, and invoices." />
-      {sp.success && <div className="alert-box ok">Thanks! Your subscription is set up. It can take a minute to show here.</div>}
+      {sp.success && <div className="alert-box info" role="status">
+        {company.subscription_status === "active" ? "Your subscription is active." : "Checkout returned to Ringer. Check your plan status below before trying again."}
+      </div>}
 
       <section className="card stack">
         <div className="spread">
@@ -49,7 +52,7 @@ export default async function Billing({ searchParams }: { searchParams: Promise<
             <strong>{usage.used} of {usage.included} minutes used</strong>
             <span className="muted">{format(usage.periodStart, "MMM d")} to {format(usage.periodEnd, "MMM d")}</span>
           </div>
-          <div className="meter" style={{ marginTop: 8 }} role="progressbar" aria-label="Minutes used this period" aria-valuenow={usage.used} aria-valuemin={0} aria-valuemax={usage.included}>
+          <div className="meter" style={{ marginTop: 8 }} role="progressbar" aria-label="Minutes used this period" aria-valuenow={Math.min(usage.used, usage.included)} aria-valuetext={`${usage.used} of ${usage.included} minutes used`} aria-valuemin={0} aria-valuemax={usage.included}>
             <div style={{ width: `${Math.min(100, usage.percent)}%`, background: barColor }} />
           </div>
           <p className="muted" style={{ margin: "8px 0 0" }}>
@@ -57,7 +60,7 @@ export default async function Billing({ searchParams }: { searchParams: Promise<
               ? plan.overagePerMinuteCad !== null
                 ? `${usage.overage} extra minutes × $${plan.overagePerMinuteCad.toFixed(2)} = $${(usage.overage * plan.overagePerMinuteCad).toFixed(2)} on your next bill.`
                 : `You're ${usage.overage} minutes over. Calls are kept short until next month. Upgrade to Pro for full coverage.`
-              : `We text you at 80% and 100% so there are no surprises.`}
+              : `Usage alerts at 80% and 100% require an owner mobile number and active texting.`}
           </p>
         </div>
       </section>

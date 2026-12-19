@@ -18,7 +18,7 @@ export default async function Crew({ searchParams }: { searchParams: Promise<{ s
     <div className="stack-lg" style={{ maxWidth: 860 }}>
       <PageHead
         title="Crew"
-        sub="The people who get job texts. Emergencies go to the on-call phone in Settings."
+        sub="Assign jobs to active crew members. Pause a member to free up a spot without losing their history."
       />
       <Notice sp={sp} />
       {sp.limit && (
@@ -79,12 +79,12 @@ export default async function Crew({ searchParams }: { searchParams: Promise<{ s
           </div>
           <div>
             <label htmlFor="wp">Mobile</label>
-            <input id="wp" name="phone" type="tel" required placeholder="416 555 1234" disabled={atLimit} />
+            <input id="wp" name="phone" type="tel" required placeholder="416 555 0123" disabled={atLimit} />
           </div>
         </div>
         <div>
           {atLimit ? (
-            <Link href="/dashboard/billing" className="btn">Upgrade to add more</Link>
+            <Link href="/dashboard/billing" className="btn">View plan options</Link>
           ) : (
             <button className="btn" type="submit">Add to crew</button>
           )}

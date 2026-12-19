@@ -1,13 +1,9 @@
 "use client";
 
+import { shopPhone } from "@/lib/shop-phone";
 import { useState } from "react";
 
 type Recipient = { id: string; name: string; phone: string; active: boolean };
-
-function smsNumber(phone: string) {
-  const digits = phone.replace(/[ ().-]/g, "").replace(/^\+?1(?=\d{10}$)/, "");
-  return /^[2-9]\d{2}[2-9]\d{6}$/.test(digits) ? "+1" + digits : "";
-}
 
 export function CrewMessage({ recipients, assigned, canText, message }: {
   recipients: Recipient[]; assigned: string; canText: boolean; message: string;
@@ -15,7 +11,7 @@ export function CrewMessage({ recipients, assigned, canText, message }: {
   const [selected, setSelected] = useState(assigned);
   const [feedback, setFeedback] = useState("");
   const worker = recipients.find(w => w.id === selected && w.active);
-  const number = worker ? smsNumber(worker.phone) : "";
+  const number = worker ? shopPhone(worker.phone) : "";
   async function copy() {
     try {
       await navigator.clipboard.writeText(message);
@@ -54,7 +50,7 @@ export function CrewMessage({ recipients, assigned, canText, message }: {
     <small>{selected !== assigned ? "Save the new assignment before opening Messages." :
       !worker ? "Assign an active crew member to open Messages." :
       !number ? "Check the crew member’s mobile number before texting." :
-      `Copy the text, open Messages for ${worker.name} (${worker.phone}), then paste and send from your own number.`}</small>
+      `Copy the text, open Messages for ${worker.name} at ${worker.phone}, then paste and send from your own number.`}</small>
     <small role="status">{feedback}</small>
   </>;
 }

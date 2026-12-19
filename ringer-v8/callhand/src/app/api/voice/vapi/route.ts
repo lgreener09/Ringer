@@ -203,9 +203,15 @@ async function runTool(company: CompanyRow, name: string, args: Record<string, s
       return "No job saved. Ask for the full callback number, confirm it and try again.";
     }
     const callerNumber = msg.call?.customer?.number ?? msg.customer?.number ?? null;
+    if (!["routine", "urgent", "emergency"].includes(args.urgency))
+      return "No job saved. Confirm the urgency before recording the request.";
     const jobType = getJobType(pack, args.job_type);
     // Never turn an emergency intake into a scheduled visit, even with a model-supplied slot.
     if (args.urgency === "emergency" || !getPlan(company.plan).features.booking) args.slot_start = "";
+    if (args.slot_start && (typeof args.customer_name !== "string" || !args.customer_name.trim()))
+      return "No job saved. Ask for the booking name and wait for the answer.";
+    if (args.slot_start && (typeof args.address !== "string" || !args.address.trim()))
+      return "No job saved. Collect and confirm the service address before booking.";
     if (args.slot_start && !(await voiceSlotAvailable(company, args.slot_start, jobType.duration_minutes))) {
       return "That time is unavailable. No job saved. Call check_availability again and offer the new times.";
     }
@@ -215,7 +221,7 @@ async function runTool(company: CompanyRow, name: string, args: Record<string, s
       customerPhone,
       address: args.address || null,
       jobTypeId: args.job_type,
-      urgency: (["emergency", "urgent", "routine"].includes(args.urgency) ? args.urgency : "routine") as Urgency,
+      urgency: args.urgency as Urgency,
       summary: args.summary || "Phone request",
       slotStart: args.slot_start || null,
       interimAdvice: args.interim_advice_given || null,
@@ -249,6 +255,6 @@ async function runTool(company: CompanyRow, name: string, args: Record<string, s
     return `Tell the caller the outcome: ${result}`;
   }
 
-  await sendOwnerSummary(company.owner_phone, `Unknown tool requested on a call: ${name}`);
+  if (!company.is_demo) await sendOwnerSummary(company.owner_phone, `Unknown tool requested on a call: ${name}`);
   return "Sorry, I couldn't do that. Take a message instead.";
 }

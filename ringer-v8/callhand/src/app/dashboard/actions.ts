@@ -1,5 +1,6 @@
 "use server";
 
+import { shopPhone } from "@/lib/shop-phone";
 import { outsideHours } from "./jobs/[id]/shop-time";
 import { isSlotFree } from "@/lib/scheduling";
 import { syncAfter } from "@/lib/google/sync";
@@ -114,7 +115,9 @@ export async function assignWorker(fd: FormData) {
   let sms = "";
 
   // Text the newly assigned worker the job card.
-  if (workerId && fd.get("notify")) {
+  if (workerId && fd.get("notify") && ctx.company.is_demo) {
+    sms = "demo";
+  } else if (workerId && fd.get("notify")) {
     sms = "failed";
     const { data: job } = await supabase
       .from("jobs")
@@ -304,13 +307,14 @@ export async function addWorker(fd: FormData) {
   const ctx = await getCtx();
   blockInPreview(ctx, "/dashboard/crew");
   const name = str(fd, "name");
-  const phone = str(fd, "phone");
-  if (!name || !/^[+()\d\s.-]{10,20}$/.test(phone)) redirect("/dashboard/crew?error=Add a name and a valid mobile number");
+  const phone = shopPhone(str(fd, "phone"));
+  if (!name || !phone) redirect("/dashboard/crew?error=Add a name and a valid mobile number");
 
   const supabase = await supabaseServer();
   const max = getPlan(ctx.company.plan).maxWorkers;
-  const { count } = await supabase.from("workers").select("id", { count: "exact", head: true }).eq("company_id", ctx.company.id).eq("active", true);
-  if (max !== null && (count ?? 0) >= max) redirect(`/dashboard/crew?limit=${max}`);
+  const { count, error: countError } = await supabase.from("workers").select("id", { count: "exact", head: true }).eq("company_id", ctx.company.id).eq("active", true);
+  if (countError || count == null) redirect("/dashboard/crew?error=Could not check your crew limit. Please retry.");
+  if (max !== null && count >= max) redirect(`/dashboard/crew?limit=${max}`);
   const { data: existing, error } = await supabase.from("workers").select("phone").eq("company_id", ctx.company.id);
   if (error) redirect("/dashboard/crew?error=Could not check the crew list.");
   if (existing?.some((w) => mobileDigits(w.phone) === mobileDigits(phone))) {
@@ -330,10 +334,12 @@ export async function setWorkerActive(fd: FormData) {
   const supabase = await supabaseServer();
   if (active) {
     const max = getPlan(ctx.company.plan).maxWorkers;
-    const { count } = await supabase.from("workers").select("id", { count: "exact", head: true }).eq("company_id", ctx.company.id).eq("active", true);
-    if (max !== null && (count ?? 0) >= max) redirect(`/dashboard/crew?limit=${max}`);
+    const { count, error: countError } = await supabase.from("workers").select("id", { count: "exact", head: true }).eq("company_id", ctx.company.id).eq("active", true);
+    if (countError || count == null) redirect("/dashboard/crew?error=Could not check your crew limit. Please retry.");
+    if (max !== null && count >= max) redirect(`/dashboard/crew?limit=${max}`);
   }
-  await supabase.from("workers").update({ active }).eq("company_id", ctx.company.id).eq("id", id);
+  const changed = await supabase.from("workers").update({ active }).eq("company_id", ctx.company.id).eq("id", id).select("id").single();
+  if (changed.error || !changed.data) redirect("/dashboard/crew?error=Could not change crew status. Refresh and try again.");
   revalidatePath("/dashboard", "layout");
   redirect("/dashboard/crew?saved=1");
 }
@@ -343,20 +349,31 @@ export async function setWorkerActive(fd: FormData) {
 export async function saveSettings(fd: FormData) {
   const ctx = await getCtx();
   blockInPreview(ctx, "/dashboard/settings");
+  const owner = str(fd, "owner_phone");
+  const oncall = str(fd, "oncall_phone");
+  if (owner && !shopPhone(owner)) redirect("/dashboard/settings?error=Check the owner mobile number.");
+  if (oncall && !shopPhone(oncall)) redirect("/dashboard/settings?error=Check the on-call mobile number.");
+  const review = str(fd, "google_review_url");
+  if ((review || fd.get("text_review_requests")) && (!isSafeUrl(review) || review.length > 300))
+    redirect("/dashboard/settings?error=Enter a valid HTTPS review link up to 300 characters.");
   const hours: Record<string, [string, string] | null> = {};
   for (const key of DAYS) {
     const open = str(fd, `${key}_open`);
     const close = str(fd, `${key}_close`);
-    hours[key] = fd.get(`${key}_on`) && open && close && open < close ? [open, close] : null;
+    const enabled = fd.get(`${key}_on`);
+    const valid = /^([01]\d|2[0-3]):[0-5]\d$/;
+    if (enabled && (!valid.test(open) || !valid.test(close) || open >= close))
+      redirect(`/dashboard/settings?error=Check ${key.toUpperCase()} hours. Closing time must be after opening time.`);
+    hours[key] = enabled ? [open, close] : null;
   }
   const supabase = await supabaseServer();
-  await supabase
+  const saved = await supabase
     .from("companies")
     .update({
       name: str(fd, "name") || ctx.company.name,
       service_area: str(fd, "service_area") || null,
-      owner_phone: str(fd, "owner_phone") || null,
-      oncall_phone: str(fd, "oncall_phone") || null,
+      owner_phone: shopPhone(owner) || null,
+      oncall_phone: shopPhone(oncall) || null,
       reply_from_name: str(fd, "reply_from_name") || null,
       business_hours: hours,
       google_review_url: isSafeUrl(str(fd, "google_review_url")) ? str(fd, "google_review_url").slice(0, 300) : null,
@@ -372,7 +389,8 @@ export async function saveSettings(fd: FormData) {
           }
         : {}),
     })
-    .eq("id", ctx.company.id);
+    .eq("id", ctx.company.id).select("id").single();
+  if (saved.error || !saved.data) redirect("/dashboard/settings?error=Could not save your settings. Check your access and try again.");
   revalidatePath("/dashboard", "layout");
   redirect("/dashboard/settings?saved=1");
 }
@@ -391,7 +409,7 @@ export async function saveProfile(fd: FormData) {
     if (q && a) faq.push({ q, a });
   }
   const supabase = await supabaseServer();
-  await supabase
+  const saved = await supabase
     .from("companies")
     .update({
       services_offered: t("services_offered"),
@@ -402,7 +420,8 @@ export async function saveProfile(fd: FormData) {
       emergency_notes: t("emergency_notes"),
       faq,
     })
-    .eq("id", ctx.company.id);
+    .eq("id", ctx.company.id).select("id").single();
+  if (saved.error || !saved.data) redirect("/dashboard/profile?error=Could not save your profile. Check your access and try again.");
   revalidatePath("/dashboard", "layout");
   redirect("/dashboard/profile?saved=1");
 }

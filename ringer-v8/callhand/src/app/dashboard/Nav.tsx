@@ -1,5 +1,6 @@
 "use client";
 
+import { useEffect, useRef } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { Icon } from "./ui";
@@ -14,6 +15,16 @@ interface Item {
 
 export default function Nav({ callbacks, emails }: { callbacks: number; emails: number }) {
   const path = usePathname();
+  const list = useRef<HTMLUListElement>(null);
+  useEffect(() => {
+    const strip = list.current;
+    const active = strip?.querySelector<HTMLElement>('[aria-current="page"]');
+    if (!strip || !active || strip.scrollWidth <= strip.clientWidth) return;
+    const bounds = strip.getBoundingClientRect();
+    const item = active.getBoundingClientRect();
+    if (item.left < bounds.left || item.right > bounds.right)
+      strip.scrollLeft += item.left - bounds.left - (bounds.width - item.width) / 2;
+  }, [path]);
   const isActive = (href: string) => (href === "/dashboard" ? path === "/dashboard" : path.startsWith(href));
 
   const groups: { title: string; items: Item[] }[] = [
@@ -41,7 +52,7 @@ export default function Nav({ callbacks, emails }: { callbacks: number; emails: 
 
   return (
     <nav aria-label="Dashboard">
-      <ul className="nav-list">
+      <ul className="nav-list" ref={list}>
         {groups.map((g) => (
           <li key={g.title} style={{ display: "contents" }}>
             <span className="nav-group">{g.title}</span>

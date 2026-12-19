@@ -101,12 +101,15 @@ export default async function Overview() {
                 <h2>Finish setting up</h2>
                 <span className="muted">{o.setup.length - setupLeft} of {o.setup.length}</span>
               </div>
+              <div className="meter" style={{ marginBottom: 12 }} aria-hidden="true">
+                <div style={{ width: `${100 * (o.setup.length - setupLeft) / o.setup.length}%`, background: "var(--brand)" }} />
+              </div>
               <ul className="checklist">
                 {o.setup.map((s) => (
                   <li key={s.label}>
                     <Link href={s.href}>
                       <span className={`check${s.done ? " done" : ""}`}>{s.done && <Icon name="check" size={14} />}</span>
-                      <span className={s.done ? "done-text" : undefined}>{s.label}</span>
+                      <span className={s.done ? "done-text" : undefined}>{s.done && <span className="setup-sr">Complete. </span>}{s.label}</span>
                     </Link>
                   </li>
                 ))}

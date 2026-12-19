@@ -1,3 +1,4 @@
+import { shopPhone } from "@/lib/shop-phone";
 import { redirect } from "next/navigation";
 import { supabaseServer } from "@/lib/supabase/server";
 import { listTradePacks } from "@/lib/trade-packs";
@@ -15,8 +16,10 @@ async function createCompany(formData: FormData) {
   "use server";
   const name = String(formData.get("name") ?? "").trim();
   const trade = String(formData.get("trade") ?? "plumbing");
-  const phone = String(formData.get("phone") ?? "").trim();
-  if (!name || !phone) redirect("/onboarding?error=Name and phone are required");
+  const phone = shopPhone(String(formData.get("phone") ?? ""));
+  if (!name || name.length > 100) redirect("/onboarding?error=Enter a business name up to 100 characters");
+  if (!phone) redirect("/onboarding?error=Enter a valid 10-digit mobile number including the area code");
+  if (!listTradePacks().some(pack => pack.id === trade)) redirect("/onboarding?error=Choose a listed trade");
   if (formData.get("terms") !== "on") redirect("/onboarding?error=Please accept the terms of service to continue");
 
   const supabase = await supabaseServer();
@@ -30,7 +33,7 @@ async function createCompany(formData: FormData) {
     p_owner_phone: phone,
     p_terms_version: TERMS_VERSION,
   });
-  if (error) redirect(`/onboarding?error=${encodeURIComponent(error.message)}`);
+  if (error) redirect("/onboarding?error=Could not create your shop. Check your details and try again.");
   redirect("/dashboard/settings?welcome=1");
 }
 
@@ -38,12 +41,13 @@ export default async function Onboarding({ searchParams }: { searchParams: Promi
   const sp = await searchParams;
   const packs = listTradePacks();
   return (
-    <main className="wrap" style={{ maxWidth: 520, paddingTop: 60 }}>
+    <main className="wrap" style={{ maxWidth: 540, paddingTop: "clamp(20px, 6vh, 64px)" }}>
       <form action={createCompany} className="card stack">
         <h1>Set up your shop</h1>
+        <p className="muted">Use the name callers should hear. After this step, you can set booking hours and connect your calendar.</p>
         <div>
           <label htmlFor="name">Business name</label>
-          <input id="name" name="name" required placeholder="e.g. Peel Region Plumbing" />
+          <input id="name" name="name" autoComplete="organization" maxLength={100} required placeholder="e.g. Peel Region Plumbing" />
         </div>
         <div>
           <label htmlFor="trade">Trade</label>
@@ -54,8 +58,9 @@ export default async function Onboarding({ searchParams }: { searchParams: Promi
           </select>
         </div>
         <div>
-          <label htmlFor="phone">Your mobile (for job texts)</label>
-          <input id="phone" name="phone" required placeholder="+14165551234" />
+          <label htmlFor="phone">Owner mobile number</label>
+          <input id="phone" name="phone" type="tel" autoComplete="tel" aria-describedby="mobile-note" required placeholder="416 555 0123" />
+          <p id="mobile-note" className="hint">Include your area code. This is where job alerts go once texting is enabled.</p>
         </div>
         <label style={{ display: "flex", gap: 10, alignItems: "flex-start", fontWeight: 500 }}>
           <input type="checkbox" name="terms" required style={{ marginTop: 3 }} />
@@ -64,8 +69,8 @@ export default async function Onboarding({ searchParams }: { searchParams: Promi
             <a href="/privacy" target="_blank" rel="noreferrer">privacy policy</a>, including that callers are told they&apos;ve reached an AI receptionist and that calls are recorded.
           </span>
         </label>
-        <button className="btn" type="submit">Create my front desk</button>
-        {sp.error && <p style={{ color: "var(--emergency)" }}>{sp.error}</p>}
+        <button className="btn" type="submit">Create my shop</button>
+        {sp.error && <p role="alert" className="alert-box err">{sp.error}</p>}
       </form>
     </main>
   );
