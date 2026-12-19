@@ -17,6 +17,18 @@ export async function POST(req: Request) {
     return NextResponse.json({ error: "Manage the existing subscription in billing." }, { status: 409 });
   }
   const appUrl = process.env.NEXT_PUBLIC_APP_URL ?? new URL(req.url).origin;
+  // Validate the full price configuration before creating or linking a customer.
+  let base: string;
+  let overage: string | null;
+  try {
+    base = basePriceId(plan);
+    overage = overagePriceId(plan);
+  } catch {
+    return NextResponse.json({ error: "Plan pricing unavailable." }, { status: 503 });
+  }
+  if (!base?.trim() || (PLANS[plan].overagePerMinuteCad != null && !overage?.trim())) {
+    return NextResponse.json({ error: "Plan pricing unavailable." }, { status: 503 });
+  }
   const s = stripe();
 
   // One Stripe customer per shop, created on first checkout.
@@ -35,8 +47,8 @@ export async function POST(req: Request) {
     }
   }
 
-  const lineItems: { price: string; quantity?: number }[] = [{ price: basePriceId(plan), quantity: 1 }];
-  const overage = overagePriceId(plan);
+  const lineItems: { price: string; quantity?: number }[] = [{ price: base, quantity: 1 }];
+
   if (overage) lineItems.push({ price: overage }); // metered: no quantity
 
   const session = await s.checkout.sessions.create({

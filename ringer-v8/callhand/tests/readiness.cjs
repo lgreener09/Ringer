@@ -124,7 +124,7 @@ test("failed and zero-row updates never show Saved",async()=>{
 test("no checkout for an existing subscription, invalid plan or failed customer link",async()=>{
   const run=async (fields,plan="pro")=>{
     const {POST}=load("app/api/billing/checkout/route","POST",{
-      requireCompany:async()=>({role:"owner",company:{id:"shop",...fields}}),PLANS:{pro:{}},
+      requireCompany:async()=>({role:"owner",company:{id:"shop",...fields}}),PLANS:{pro:{overagePerMinuteCad:0.3}},basePriceId:()=>"base",overagePriceId:()=>"meter",
       NextResponse:{json:(_,init)=>init.status},process:{env:{}},
       stripe:()=>({customers:{create:async()=>({id:"customer"})}}),
       supabaseAdmin:()=>({from(){return this},update(){return this},eq(){return this},is(){return this},select(){return this},maybeSingle:async()=>({data:null})})
@@ -135,4 +135,94 @@ test("no checkout for an existing subscription, invalid plan or failed customer 
     assert.equal(await run({subscription_status,stripe_subscription_id:"s"}),409);
   assert.equal(await run({},"invalid"),400);
   assert.equal(await run({}),503);
+});
+
+test("onboarding validates before writing, normalizes the owner and hides database errors",async()=>{
+  const source=readFileSync("src/app/onboarding/page.tsx","utf8");
+  const body=source.slice(source.indexOf("function slugify"),source.indexOf("export default"));
+  const writes=[];
+  let error=null;
+  const createCompany=Function("shopPhone","redirect","listTradePacks","supabaseServer","TERMS_VERSION",
+    stripTypeScriptTypes(body)+"\nreturn createCompany")(shopPhone,url=>{throw Error(url)},
+    ()=>[{id:"plumbing"}],async()=>({rpc:async(name,args)=>{writes.push([name,args]);return {error}}}),"test-version");
+  const submit=fields=>createCompany(new URLSearchParams({name:"  Test Plumbing ",phone:"416 555 0123",terms:"on",...fields}));
+  for(const fields of [{name:" "},{name:"a".repeat(101)},{phone:"123"},{trade:"unknown"},{terms:""}])
+    await assert.rejects(submit(fields),/onboarding\?error=/);
+  assert.equal(writes.length,0);
+  await assert.rejects(submit({}),/dashboard\/settings\?welcome=1/);
+  assert.equal(writes.length,1);
+  const [rpc,args]=writes[0];
+  assert.equal(rpc,"create_company");
+  assert.equal(args.p_owner_phone,phone);
+  assert.equal(args.p_name,"Test Plumbing");
+  assert.equal(args.p_trade_pack,"plumbing");
+  assert.equal(args.p_terms_version,"test-version");
+  error={message:"internal error detail"};
+  await assert.rejects(submit({}),e=>e.message.includes("Could not create")&&!e.message.includes(error.message));
+});
+
+function billingFixture(role="owner",customerId=null,sessionUrl="https://stripe.example/session",prices={}){
+  const calls=[];
+  const capture=(label,result)=>async args=>{calls.push([label,args]);return result};
+  const mock={
+    requireCompany:async()=>({role,userId:"user",company:{id:"shop",name:"Test Plumbing",subscription_status:"trialing",stripe_customer_id:customerId}}),
+    PLANS:load("lib/plans","PLANS").PLANS,basePriceId:id=>"base-"+id,overagePriceId:id=>id==="starter"?null:"meter",...prices,
+    process:{env:{NEXT_PUBLIC_APP_URL:"https://preview.example"}},
+    NextResponse:{json:(_,init)=>init.status,redirect:(url,status)=>({url,status})},
+    stripe:()=>({customers:{create:capture("create",{id:"new"})},
+      checkout:{sessions:{create:capture("checkout",{url:sessionUrl})}},
+      billingPortal:{sessions:{create:capture("portal",{url:sessionUrl})}}}),
+    supabaseAdmin:()=>({from(){return this},update(args){calls.push(["link",args]);return this},
+      eq(){return this},is(){return this},select(){return this},maybeSingle:async()=>({data:{id:"shop"}})})
+  };
+  const run=(route,plan="pro")=>load("app/api/billing/"+route+"/route","POST",mock)
+    .POST({formData:async()=>new URLSearchParams({plan}),url:"https://other.example"});
+  return {calls,run};
+}
+
+test("trial owner checkout links one customer, attaches shop and plan, and meters without quantity",async()=>{
+  const {calls,run}=billingFixture();
+  assert.deepEqual(await run("checkout"),{url:"https://stripe.example/session",status:303});
+  assert.deepEqual(calls.map(c=>c[0]),["create","link","checkout"]);
+  assert.equal(calls[1][1].stripe_customer_id,"new");
+  const session=calls[2][1];
+  assert.equal(session.customer,"new");
+  assert.deepEqual(session.subscription_data.metadata,{company_id:"shop",plan:"pro"});
+  assert.deepEqual(session.line_items,[{price:"base-pro",quantity:1},{price:"meter"}]);
+  assert.equal(session.cancel_url,"https://preview.example/dashboard/billing");
+  assert.equal(session.success_url,session.cancel_url+"?success=1");
+});
+
+test("checkout reuses a linked customer and handles a missing checkout URL",async()=>{
+  const {calls,run}=billingFixture("owner","existing",null);
+  assert.equal(await run("checkout","starter"),503);
+  assert.equal(calls.length,1);
+  assert.equal(calls[0][1].customer,"existing");
+  assert.deepEqual(calls[0][1].line_items,[{price:"base-starter",quantity:1}]);
+});
+
+test("only owners can access checkout or the billing portal",async()=>{
+  const {calls,run}=billingFixture("dispatcher","existing");
+  for(const path of ["checkout","portal"]) assert.equal(await run(path),403);
+  assert.equal(calls.length,0);
+});
+
+test("portal uses the linked customer or returns to billing without contacting Stripe",async()=>{
+  const url="https://preview.example/dashboard/billing";
+  const missing=billingFixture();
+  assert.deepEqual(await missing.run("portal"),{url,status:303});
+  assert.equal(missing.calls.length,0);
+  const linked=billingFixture("owner","existing");
+  assert.deepEqual(await linked.run("portal"),{url:"https://stripe.example/session",status:303});
+  assert.deepEqual(linked.calls,[["portal",{customer:"existing",return_url:url}]]);
+});
+
+test("incomplete plan pricing stops checkout before customer creation",async()=>{
+  for(const plan of ["pro","crew"]){
+    for(const prices of [{overagePriceId:()=>null},{overagePriceId:()=>" "},{basePriceId:()=>{throw Error("missing configuration")}}]){
+      const {calls,run}=billingFixture("owner",null,undefined,prices);
+      assert.equal(await run("checkout",plan),503);
+      assert.equal(calls.length,0);
+    }
+  }
 });
