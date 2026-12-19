@@ -254,7 +254,13 @@ export async function setThreadStatus(fd: FormData) {
   const status = str(fd, "status");
   if (!["open", "closed", "needs_human"].includes(status)) return;
   const supabase = await supabaseServer();
-  await supabase.from("email_threads").update({ status, updated_at: new Date().toISOString() }).eq("id", id);
+  const { data: updated, error } = await supabase.from("email_threads")
+    .update({ status, updated_at: new Date().toISOString() })
+    .eq("company_id", ctx.company.id)
+    .eq("id", id)
+    .select("id")
+    .maybeSingle();
+  if (error || !updated) redirect(`${back}?error=Could not update this conversation. Refresh and retry.`);
   revalidatePath("/dashboard", "layout");
   redirect(`${back}?saved=1`);
 }
