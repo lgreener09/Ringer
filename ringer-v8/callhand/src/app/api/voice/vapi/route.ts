@@ -1,5 +1,6 @@
+import { createHash } from "node:crypto";
 import { manageVisit, type Speech } from "@/lib/voice/returning";
-import { bookingCode, phoneKey } from "@/lib/voice/identity";
+import { bookingCode, normalizedName, phoneKey } from "@/lib/voice/identity";
 import { formatInTimeZone } from "date-fns-tz";
 import { shopCalendar } from "@/lib/voice/calendar";
 import { NextResponse } from "next/server";
@@ -8,7 +9,6 @@ import { buildAssistant, validCallerId } from "@/lib/voice/assistant";
 import { createJobFromIntake, type CompanyRow } from "@/lib/jobs";
 import { findOpenSlots, formatLocal, isSlotFree } from "@/lib/scheduling";
 import { getTradePack, getJobType, type Urgency } from "@/lib/trade-packs";
-import { sendOwnerSummary } from "@/lib/notify";
 import { getPlan, isServiceActive } from "@/lib/plans";
 import { shouldThrottle, afterCallUsage } from "@/lib/usage";
 import { sendCustomerText } from "@/lib/customer-texts";
@@ -78,7 +78,7 @@ export async function POST(req: Request) {
   }
   const company = await companyForCall(msg);
   if (!company) {
-    console.error("No company for called number", msg.phoneNumber?.number ?? msg.call?.phoneNumber?.number);
+    console.error("No company for called number");
     return NextResponse.json({ error: "unknown number" }, { status: 404 });
   }
 
@@ -100,13 +100,22 @@ export async function POST(req: Request) {
     }
 
     case "tool-calls": {
+      if (!Array.isArray(msg.toolCallList) || msg.toolCallList.some(tc =>
+        !tc || typeof tc.id !== "string" || typeof tc.function?.name !== "string")) {
+        return NextResponse.json({ error: "invalid tools" }, { status: 400 });
+      }
       const results = [];
       for (const tc of msg.toolCallList ?? []) {
         const args = parseArgs(tc.function.arguments);
         try {
           results.push({ toolCallId: tc.id, result: await runTool(company, tc.function.name, args, msg) });
         } catch (error) {
-          console.error("Vapi tool failed", { tool: tc.function.name, error });
+          const code = error && typeof error === "object" && "code" in error ? error.code : null;
+          if (tc.function.name === "book_job" && code === "23P01") {
+            results.push({ toolCallId: tc.id, result: "That time was just taken. Call check_availability again and offer the new times." });
+            continue;
+          }
+          console.error("Vapi tool failed", { tool: tc.function.name, code });
           results.push({ toolCallId: tc.id, result: "Unable to confirm that request right now. No booking or change is confirmed. Please contact the shop for assistance." });
         }
       }
@@ -134,13 +143,14 @@ export async function POST(req: Request) {
       // Missed-call text-back: the caller hung up before we got their details.
       const caller = msg.call?.customer?.number ?? msg.customer?.number ?? null;
       const ownPhones = [company.owner_phone, company.oncall_phone].filter(Boolean);
-      if (caller && !ownPhones.includes(caller) && msg.endedReason === "customer-ended-call" && (msg.durationSeconds ?? 0) < 90) {
-        const { data: row } = await supabaseAdmin()
+      if (!company.is_demo && msg.call?.id && caller && !ownPhones.includes(caller) && msg.endedReason === "customer-ended-call" && (msg.durationSeconds ?? 0) < 90) {
+        const { data: row, error: lookupError } = await supabaseAdmin()
           .from("calls")
           .select("job_id")
+          .eq("company_id", company.id)
           .eq("vapi_call_id", msg.call?.id ?? "")
           .maybeSingle();
-        if (!row?.job_id) await sendCustomerText(company, "missed_call", null, caller);
+        if (!lookupError && row && !row.job_id) await sendCustomerText(company, "missed_call", null, caller);
       }
       // Usage alerts (80/100/150%) and Stripe overage reporting.
       await afterCallUsage(company);
@@ -201,20 +211,76 @@ async function runTool(company: CompanyRow, name: string, args: Record<string, s
     const jobType = getJobType(pack, args.job_type);
     // Never turn an emergency intake into a scheduled visit, even with a model-supplied slot.
     if (args.urgency === "emergency" || !getPlan(company.plan).features.booking) args.slot_start = "";
-    if (args.slot_start && !(await isSlotFree(company.id, args.slot_start, jobType.duration_minutes))) {
-      return "That time was just taken. Call check_availability again and offer the new times.";
+    const callId = msg.call?.id;
+    if (typeof callId !== "string" || !callId.trim()) {
+      return "Unable to verify the call. Do not confirm a booking. Contact the shop.";
     }
-    const { jobId, jobTypeLabel, start } = await createJobFromIntake(company, {
-      source: "call",
-      customerName: args.customer_name || null,
-      customerPhone,
-      address: args.address || null,
-      jobTypeId: args.job_type,
-      urgency: (["emergency", "urgent", "routine"].includes(args.urgency) ? args.urgency : "routine") as Urgency,
-      summary: args.summary || "Phone request",
-      slotStart: args.slot_start || null,
-      interimAdvice: args.interim_advice_given || null,
-    });
+    // One intake per call, even if the model retries with a different tool ID.
+    // The jobs primary key arbitrates concurrent inserts before notifications.
+    const hash = createHash("sha256").update(JSON.stringify(["ringer.call", company.id, callId])).digest("hex");
+    const id = [hash.slice(0, 8), hash.slice(8, 12), "8" + hash.slice(13, 16),
+      "a" + hash.slice(17, 20), hash.slice(20, 32)].join("-");
+    const replay = async () => {
+      const { data, error } = await supabaseAdmin().from("jobs")
+        .select("status, scheduled_start, urgency, job_type, address, customer:customers(name, phone)")
+        .eq("company_id", company.id).eq("source", "call").eq("id", id).maybeSingle();
+      if (error) throw error;
+      if (!data) return null;
+      const customer = data.customer as unknown as { name?: string; phone?: string } | null;
+      const sameTime = data.scheduled_start
+        ? Date.parse(data.scheduled_start) === Date.parse(args.slot_start)
+        : !args.slot_start;
+      if (!sameTime || !["new", "scheduled", "dispatched"].includes(data.status)
+          || data.urgency !== (args.urgency || "routine") || data.job_type !== jobType.id
+          || (data.address ?? "") !== (args.address || "")
+          || phoneKey(customer?.phone) !== phoneKey(customerPhone)
+          || normalizedName(customer?.name) !== normalizedName(args.customer_name)) {
+        return "A request already exists for this call. No change made. Do not confirm a new visit or dispatch. Contact the shop for changes.";
+      }
+      return { jobId: id, jobTypeLabel: jobType.label, start: data.scheduled_start as string | null };
+    };
+    let resultJob = await replay();
+    if (!resultJob && args.slot_start) {
+      const when = new Date(args.slot_start);
+      const tz = company.timezone;
+      const day = Number.isFinite(when.getTime()) && shopCalendar(tz).days.find(
+        d => d.key === formatInTimeZone(when, tz, "yyyy-MM-dd"));
+      const hours = day && company.business_hours[["sun","mon","tue","wed","thu","fri","sat"][day.index]];
+      const finish = new Date(when.getTime() + jobType.duration_minutes * 60000);
+      if (!day || !hours || !/(Z|[+-]\d\d:\d\d)$/.test(args.slot_start)
+          || when.getTime() < Date.now() + 3600000
+          || formatInTimeZone(when, tz, "HH:mm") < hours[0]
+          || formatInTimeZone(finish, tz, "yyyy-MM-dd HH:mm:ss.SSS") > day.key + " " + hours[1] + ":00.000") {
+        return "Time outside booking hours or notice window. Call check_availability and offer an available time.";
+      }
+      if (!(await isSlotFree(company.id, args.slot_start, jobType.duration_minutes))) {
+        resultJob = await replay();
+        if (!resultJob) return "Time unavailable. Call check_availability again and offer the new times.";
+      }
+    }
+    if (!resultJob) {
+      try {
+        resultJob = await createJobFromIntake(company, {
+          source: "call",
+          voiceJobId: id,
+          customerName: args.customer_name || null,
+          customerPhone,
+          address: args.address || null,
+          jobTypeId: args.job_type,
+          urgency: (["emergency", "urgent", "routine"].includes(args.urgency) ? args.urgency : "routine") as Urgency,
+          summary: args.summary || "Phone request",
+          slotStart: args.slot_start || null,
+          interimAdvice: args.interim_advice_given || null,
+        });
+      } catch (error) {
+        if (!error || typeof error !== "object" || !("code" in error)
+            || (error.code !== "23505" && error.code !== "23P01")) throw error;
+        resultJob = await replay();
+        if (!resultJob) throw error;
+      }
+    }
+    if (typeof resultJob === "string") return resultJob;
+    const { jobId, jobTypeLabel, start } = resultJob;
 
     if (msg.call?.id) {
       await supabaseAdmin()
@@ -244,6 +310,6 @@ async function runTool(company: CompanyRow, name: string, args: Record<string, s
     return `Tell the caller the outcome: ${result}`;
   }
 
-  await sendOwnerSummary(company.owner_phone, `Unknown tool requested on a call: ${name}`);
+  console.error("Unknown voice tool requested");
   return "Sorry, I couldn't do that. Take a message instead.";
 }
