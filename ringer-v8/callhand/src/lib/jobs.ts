@@ -1,10 +1,10 @@
 import { normalizedName, phoneKey, phoneVariants } from "@/lib/voice/identity";
 import { supabaseAdmin } from "@/lib/supabase/admin";
 import { getTradePack, getJobType, type Urgency } from "@/lib/trade-packs";
-import { sendJobCard, sendOwnerSummary } from "@/lib/notify";
 import { formatLocal } from "@/lib/scheduling";
 import { getPlan } from "@/lib/plans";
 import { sendCustomerText } from "@/lib/customer-texts";
+import { queueDispatch, processNotificationOutbox } from "@/lib/notification-outbox";
 
 export interface CompanyRow {
   id: string;
@@ -173,24 +173,28 @@ export async function createJobFromIntake(company: CompanyRow, intake: Intake) {
   const crewCards = getPlan(company.plan).features.jobCardsToCrew;
   try {
   if (intake.urgency === "emergency" || !crewCards) {
-    await sendJobCard(company.oncall_phone ?? company.owner_phone ?? worker?.phone, card);
+    const destination = company.oncall_phone ?? company.owner_phone ?? worker?.phone;
+    await queueDispatch(company.id, card, "dispatch", destination);
   } else {
-    await sendJobCard(worker?.phone ?? company.oncall_phone, card);
+    const destination = worker?.phone ?? company.oncall_phone;
+    await queueDispatch(company.id, card, "dispatch", destination);
   }
   } catch {
     console.error("Crew notification failed after job creation", job.id);
   }
   try {
-  await sendOwnerSummary(
-    company.owner_phone,
-    `${intake.urgency.toUpperCase()} ${jobType.label} via ${intake.source}` +
+  if (company.owner_phone) await queueDispatch(company.id, card, "owner", company.owner_phone,
+    `RINGER: ${intake.urgency.toUpperCase()} ${jobType.label} via ${intake.source}` +
       (start ? ` booked ${formatLocal(start.toISOString(), company.timezone)}` : " (ASAP)") +
-      (intake.address ? ` at ${intake.address}` : ""),
-  );
+      (intake.address ? ` at ${intake.address}` : ""));
 
   } catch {
     console.error("Owner notification failed after job creation", job.id);
   }
+
+  // Attempt queued alerts immediately; cron retries failed deliveries.
+  try { await processNotificationOutbox(25); }
+  catch { console.error("Immediate notification delivery failed", { jobId: job.id }); }
 
   // Text the homeowner: booking confirmation, or receipt for emergencies.
   const textJob = {
