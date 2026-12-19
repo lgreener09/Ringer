@@ -43,6 +43,7 @@ export interface CompanyRow {
 
 export interface Intake {
   voiceJobId?: string;
+  manualJobId?: string;
   source: "call" | "email" | "manual";
   workerId?: string | null; // manual jobs can pick the worker
   customerName?: string | null;
@@ -83,6 +84,7 @@ export async function upsertCustomer(
       ? await db.from("customers").select("id, name").eq("company_id", companyId).eq("email", c.email).maybeSingle()
       : { data: null };
 
+  if ("error" in match && match.error) throw match.error;
   if (match.data) {
     const patch: Record<string, string> = {};
     if (c.name && !match.data.name) patch.name = c.name;
@@ -132,6 +134,7 @@ export async function createJobFromIntake(company: CompanyRow, intake: Intake) {
     .insert({
       company_id: company.id,
       ...(intake.source === "call" && intake.voiceJobId ? { id: intake.voiceJobId } : {}),
+      ...(intake.source === "manual" && intake.manualJobId ? { id: intake.manualJobId } : {}),
       customer_id: customerId,
       worker_id: worker?.id ?? null,
       source: intake.source,
