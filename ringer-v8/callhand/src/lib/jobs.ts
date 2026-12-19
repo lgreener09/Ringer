@@ -173,9 +173,13 @@ export async function createJobFromIntake(company: CompanyRow, intake: Intake) {
   const crewCards = getPlan(company.plan).features.jobCardsToCrew;
   try {
   if (intake.urgency === "emergency" || !crewCards) {
-    await sendJobCard(company.oncall_phone ?? company.owner_phone ?? worker?.phone, card);
+    const destination = company.oncall_phone ?? company.owner_phone ?? worker?.phone;
+    const delivery = await sendJobCard(destination, card);
+    if (delivery !== "accepted") console.error("Emergency/owner job alert not accepted", { jobId: job.id, delivery, hasDestination: Boolean(destination) });
   } else {
-    await sendJobCard(worker?.phone ?? company.oncall_phone, card);
+    const destination = worker?.phone ?? company.oncall_phone;
+    const delivery = await sendJobCard(destination, card);
+    if (delivery !== "accepted") console.error("Crew job alert not accepted", { jobId: job.id, delivery, hasDestination: Boolean(destination) });
   }
   } catch {
     console.error("Crew notification failed after job creation", job.id);
