@@ -2,7 +2,7 @@
 
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
-import { fromZonedTime } from "date-fns-tz";
+import { formatInTimeZone, fromZonedTime } from "date-fns-tz";
 import { getCtx, blockInPreview } from "@/lib/dashboard/data";
 import { supabaseServer } from "@/lib/supabase/server";
 import { supabaseAdmin } from "@/lib/supabase/admin";
@@ -41,7 +41,7 @@ export async function setJobStatus(fd: FormData) {
   let submitted = false;
   if (!ctx.company.is_demo && (status === "dispatched" || status === "done")) {
     try {
-      const j = await jobForText(id);
+      const j = await jobForText(id, ctx.company.id);
       if (j) submitted = await sendCustomerText(ctx.company, status === "dispatched" ? "on_the_way" : "review_request", j);
     } catch {
       console.error("Customer text unavailable after job status update");
@@ -53,12 +53,12 @@ export async function setJobStatus(fd: FormData) {
 }
 
 /** Job details needed for a customer text, read through RLS. */
-async function jobForText(id: string) {
+async function jobForText(id: string, companyId: string) {
   const supabase = await supabaseServer();
   const { data } = await supabase
     .from("jobs")
     .select("id, scheduled_start, address, customer:customers(name, phone), worker:workers(name)")
-    .eq("id", id)
+    .eq("company_id", companyId).eq("id", id)
     .maybeSingle();
   if (!data) return null;
   const j = data as unknown as {
@@ -93,7 +93,7 @@ export async function assignWorker(fd: FormData) {
   let sms = "";
 
   // Text the newly assigned worker the job card.
-  if (workerId && fd.get("notify")) {
+  if (!ctx.company.is_demo && workerId && fd.get("notify")) {
     sms = "failed";
     const { data: job } = await supabase
       .from("jobs")
@@ -124,6 +124,18 @@ export async function assignWorker(fd: FormData) {
   redirect(sms ? `${back}?sms=${sms}` : `${back}?saved=1`);
 }
 
+function localStart(date: string, time: string, tz: string, back: string) {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || !/^\d{2}:\d{2}$/.test(time)) {
+    redirect(back + "?error=Pick both a date and a time");
+  }
+  const start = fromZonedTime(`${date}T${time}:00`, tz);
+  if (!Number.isFinite(start.getTime()) || formatInTimeZone(start, tz, "yyyy-MM-dd HH:mm") !== date + " " + time) {
+    redirect(back + "?error=Choose a valid local date and time");
+  }
+  if (start <= new Date()) redirect(back + "?error=Choose a future time");
+  return start;
+}
+
 export async function rescheduleJob(fd: FormData) {
   const ctx = await getCtx();
   const id = str(fd, "id");
@@ -138,8 +150,7 @@ export async function rescheduleJob(fd: FormData) {
   if (!job) redirect("/dashboard/jobs");
   if (job.status === "done" || job.status === "cancelled") redirect(`${back}?error=Reopen the job before changing its time`);
   const duration = getJobType(getTradePack(ctx.company.trade_pack), job.job_type).duration_minutes;
-  const start = fromZonedTime(`${date}T${time}:00`, ctx.company.timezone);
-  if (start <= new Date()) redirect(`${back}?error=That time is in the past`);
+  const start = localStart(date, time, ctx.company.timezone, back);
   // Overlap check that ignores this job itself (it may already sit near that slot).
   const { count, error: availabilityError } = await supabaseAdmin()
     .from("jobs")
@@ -164,8 +175,14 @@ export async function rescheduleJob(fd: FormData) {
   const { data: saved, error: saveError } = await update.select("id").maybeSingle();
   if (saveError?.code === "23P01") redirect(`${back}?error=Time unavailable. Choose another opening.`);
   if (saveError || !saved) redirect(`${back}?error=Job changed or could not be saved. Refresh and retry.`);
-  const j = await jobForText(id);
-  if (j) await sendCustomerText(ctx.company, "confirmation", j);
+  if (!ctx.company.is_demo) {
+    try {
+      const j = await jobForText(id, ctx.company.id);
+      if (j) await sendCustomerText(ctx.company, "confirmation", j);
+    } catch {
+      console.error("Confirmation failed after reschedule");
+    }
+  }
   revalidatePath("/dashboard", "layout");
   redirect(`${back}?saved=1`);
 }
@@ -182,7 +199,7 @@ export async function createManualJob(fd: FormData) {
   }
   const date = str(fd, "date");
   const time = str(fd, "time");
-  const slot = date && time ? fromZonedTime(`${date}T${time}:00`, ctx.company.timezone).toISOString() : null;
+  const slot = date || time ? localStart(date, time, ctx.company.timezone, "/dashboard/jobs/new").toISOString() : null;
 
   const { jobId } = await createJobFromIntake(ctx.company as unknown as CompanyRow, {
     source: "manual",
@@ -195,6 +212,11 @@ export async function createManualJob(fd: FormData) {
     summary,
     slotStart: slot,
     workerId: str(fd, "worker_id") || null,
+  }).catch((error: unknown) => {
+    if (error && typeof error === "object" && "code" in error && error.code === "23P01") {
+      redirect("/dashboard/jobs/new?error=That time overlaps another job. Choose another time.");
+    }
+    redirect("/dashboard/jobs/new?error=Could not confirm the save. Check your jobs before retrying.");
   });
   revalidatePath("/dashboard", "layout");
   redirect(`/dashboard/jobs/${jobId}?saved=1`);
@@ -368,7 +390,7 @@ export async function saveSettings(fd: FormData) {
           }
         : {}),
     })
-    .eq("id", ctx.company.id);
+    .eq("id", ctx.company.id).select("id").single();
   if (settingsError) redirect("/dashboard/settings?error=Settings could not be saved. Please retry.");
   revalidatePath("/dashboard", "layout");
   redirect("/dashboard/settings?saved=1");

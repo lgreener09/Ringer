@@ -24,10 +24,10 @@ export default async function Overview() {
           <div className="stat-label">New jobs today</div>
           <div className="stat-value">{o.jobsBookedToday}</div>
         </div>
-        <div className="stat">
+        <Link href="/dashboard/jobs?tab=open" className="stat emergency-link">
           <div className="stat-label">Open emergencies</div>
           <div className={`stat-value${o.openEmergencies ? " alert" : ""}`}>{o.openEmergencies}</div>
-        </div>
+        </Link>
         <div className="stat">
           <div className="stat-label">Minutes this month</div>
           <div className="stat-value">
@@ -48,7 +48,7 @@ export default async function Overview() {
               <Link href="/dashboard/jobs?tab=open">View jobs</Link>
             </div>
             {o.needsCallback.length + o.emailsNeedingReply.length === 0 ? (
-              <div className="list"><Empty title="All caught up">Nothing is waiting on you right now.</Empty></div>
+              <div className="list"><Empty title="No pending replies">No new callbacks or emails need a reply.</Empty></div>
             ) : (
               <div className="list">
                 {o.needsCallback.map((j) => <JobItem key={j.id} job={j} tz={tz} pack={pack} />)}
@@ -79,7 +79,7 @@ export default async function Overview() {
               <dt>Calls answered</dt><dd><strong>{o.week.calls}</strong></dd>
               <dt>After-hours calls</dt><dd><strong>{o.week.afterHours}</strong></dd>
               <dt>Jobs booked</dt><dd><strong>{o.week.booked}</strong></dd>
-              <dt>Emergencies sent to on-call</dt><dd><strong>{o.week.emergencies}</strong></dd>
+              <dt>Emergency requests</dt><dd><strong>{o.week.emergencies}</strong></dd>
             </dl>
           </section>
 

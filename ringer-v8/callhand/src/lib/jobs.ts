@@ -42,6 +42,7 @@ export interface CompanyRow {
 }
 
 export interface Intake {
+  voiceJobId?: string;
   source: "call" | "email" | "manual";
   workerId?: string | null; // manual jobs can pick the worker
   customerName?: string | null;
@@ -87,7 +88,7 @@ export async function upsertCustomer(
     if (c.name && !match.data.name) patch.name = c.name;
     if (c.email) patch.email = c.email;
     if (c.phone) patch.phone = c.phone;
-    if (Object.keys(patch).length) await db.from("customers").update(patch).eq("id", match.data.id);
+    if (Object.keys(patch).length) await db.from("customers").update(patch).eq("company_id", companyId).eq("id", match.data.id);
     return match.data.id as string;
   }
   const { data, error } = await db
@@ -115,7 +116,7 @@ export async function createJobFromIntake(company: CompanyRow, intake: Intake) {
   // Dispatch rules (area, skills, load) come later.
   let wq = db.from("workers").select("id, phone").eq("company_id", company.id).eq("active", true);
   if (intake.workerId) wq = wq.eq("id", intake.workerId);
-  const [customerId, { data: worker }] = await Promise.all([
+  const [customerId, { data: worker, error: workerError }] = await Promise.all([
     upsertCustomer(company.id, {
       name: intake.customerName,
       phone: intake.customerPhone,
@@ -124,10 +125,13 @@ export async function createJobFromIntake(company: CompanyRow, intake: Intake) {
     wq.order("created_at").limit(1).maybeSingle(),
   ]);
 
+  if (workerError) throw workerError;
+  if (intake.workerId && !worker) throw new Error("Inactive worker");
   const { data: job, error } = await db
     .from("jobs")
     .insert({
       company_id: company.id,
+      ...(intake.source === "call" && intake.voiceJobId ? { id: intake.voiceJobId } : {}),
       customer_id: customerId,
       worker_id: worker?.id ?? null,
       source: intake.source,
@@ -146,7 +150,7 @@ export async function createJobFromIntake(company: CompanyRow, intake: Intake) {
 
   const result = { jobId: job.id as string, jobTypeLabel: jobType.label, start: start?.toISOString() ?? null };
   // Keep simulated calls in the dashboard without paging a real crew or owner.
-  if (company.is_demo && intake.source === "call") return result;
+  if (company.is_demo) return result;
 
   const card = {
     id: job.id as string,
