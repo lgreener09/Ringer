@@ -16,7 +16,11 @@ export async function processNotificationOutbox(limit = 25) {
   if (error) throw error;
   let accepted = 0, retried = 0, exhausted = 0;
   for (const item of data ?? []) {
-    const outcome = item.to_number ? await sendSms(item.to_number, item.body) : "failed";
+    // A provider-accepted SMS is not a handset delivery confirmation.
+    // Catch unexpected provider exceptions so one bad item cannot strand the batch.
+    let outcome: "accepted" | "failed" | "unconfigured" = "failed";
+    try { outcome = item.to_number ? await sendSms(item.to_number, item.body) : "failed"; }
+    catch { console.error("Notification provider threw unexpectedly", { jobId: item.job_id, kind: item.kind }); }
     const done = outcome === "accepted";
     const stop = !done && item.attempts >= 5;
     const next = new Date(Date.now() + Math.min(60, 2 ** item.attempts) * 60_000).toISOString();
@@ -26,7 +30,7 @@ export async function processNotificationOutbox(limit = 25) {
       last_error: done ? null : outcome === "unconfigured" ? "sms_unconfigured" : "sms_not_accepted",
     }).eq("id", item.id).eq("status", "sending").eq("attempts", item.attempts);
     if (updateError) { console.error("Outbox state update failed", { id: item.id }); continue; }
-    if (done) accepted++; else if (stop) { exhausted++; console.error("Notification exhausted", { jobId: item.job_id, kind: item.kind }); } else retried++;
+    if (done) accepted++; else if (stop) { exhausted++; console.error("ACTION REQUIRED: notification exhausted; manually contact crew/owner", { jobId: item.job_id, kind: item.kind, companyId: item.company_id }); } else retried++;
   }
   return { accepted, retried, exhausted };
 }
