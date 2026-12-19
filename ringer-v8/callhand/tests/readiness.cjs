@@ -226,3 +226,48 @@ test("incomplete plan pricing stops checkout before customer creation",async()=>
     }
   }
 });
+
+test("overview prioritizes open emergencies and only asks email-enabled shops for email",async()=>{
+  const source=readFileSync("src/lib/dashboard/data.ts","utf8");
+  const body=source.slice(source.indexOf("export async function getOverview"),source.indexOf("/** Server actions call this first")).replace("export ","");
+  const jobs=[{id:"callback",status:"new",urgency:"routine"},{id:"emergency",status:"dispatched",urgency:"emergency",scheduled_start:slot}];
+  const deps={todayRange:()=>[new Date(0),new Date(1)],listJobs:(_,tab)=>tab==="open"?jobs:[],
+    listCalls:()=>[],listThreads:()=>[],listWorkers:()=>[],getUsage:()=>({}),getPlan:load("lib/plans","getPlan").getPlan};
+  const overview=Function(...Object.keys(deps),stripTypeScriptTypes(body)+"\nreturn getOverview")(...Object.values(deps));
+  for(const plan of ["starter","pro","crew"]){
+    const view=await overview({company:{...company,plan}});
+    assert.equal(view.openEmergencies,1);
+    assert.deepEqual(view.needsCallback.map(j=>j.id),["emergency","callback"]);
+    assert.equal(view.setup.some(s=>s.href.endsWith("#email")),plan!=="starter");
+  }
+});
+
+test("voice instructions leave room after a booking and preserve leading zeros",()=>{
+  const prompt=buildAssistant(company,{callerNumber:phone}).model.messages[0].content;
+  assert.match(prompt,/give the result in one sentence and pause/);
+  assert.match(prompt,/wait for all eight digits, including leading zeros/);
+  assert.match(prompt,/only the part in doubt/);
+});
+
+test("simulated Stripe checkout, renewal and cancellation sync the base plan and status",async()=>{
+  const changes=[];
+  const sub={id:"s",customer:"c",metadata:{company_id:"shop"},status:"active",
+    items:{data:[{price:{id:"base"},current_period_start:1700000000},{price:{id:"meter"}}]}};
+  let event={type:"checkout.session.completed",data:{object:{client_reference_id:"shop",subscription:"s"}}};
+  const {POST}=load("app/api/stripe/webhook/route","POST",{
+    stripe:()=>({webhooks:{constructEvent:()=>event},subscriptions:{retrieve:async id=>{assert.equal(id,"s");return sub}}}),
+    env:()=>"fixture",NextResponse:{json:v=>v},planFromPriceId:id=>id==="base"?"pro":null,
+    supabaseAdmin:()=>({from(){return this},update(p){changes.push(p);return this},
+      eq(column,id){assert.equal(column,"id");assert.equal(id,"shop");return this},
+      select(){return this},single:async()=>({data:{id:"shop"}})})
+  });
+  const send=()=>POST({headers:{get:()=>"fixture"},text:async()=>""});
+  await send();
+  assert.equal(changes[0].plan,"pro");
+  assert.equal(changes[0].current_period_start,new Date(1700000000000).toISOString());
+  for(const [type,status] of [["updated","past_due"],["updated","active"],["deleted","canceled"]]){
+    event={type:"customer.subscription."+type,data:{object:{...sub,status}}};
+    await send();
+  }
+  assert.deepEqual(changes.map(c=>c.subscription_status),["active","past_due","active","canceled"]);
+});

@@ -21,6 +21,7 @@ const DAYS = [
 export default async function Settings({ searchParams }: { searchParams: Promise<{ saved?: string; error?: string; demo?: string; welcome?: string; calendar?: string }> }) {
   const sp = await searchParams;
   const { company: c, preview, role } = await getCtx();
+  const canBook = getPlan(c.plan).features.booking;
   const texting = !preview && !c.is_demo && smsConfigured();
   let address = "";
   try {
@@ -33,10 +34,11 @@ export default async function Settings({ searchParams }: { searchParams: Promise
     <div className="stack-lg" style={{ maxWidth: 860 }}>
       <PageHead title="Settings" sub="How your line answers, when it books, and where texts go." />
       {sp.welcome && <div className="alert-box info"><strong>Your shop is saved.</strong>
-        <p>Start with your booking hours. Then connect your calendar and add the people who handle jobs.</p>
+        <p>Review your hours and shop profile before forwarding any calls.</p>
         <nav className="row" aria-label="Shop setup">
           <a className="btn secondary sm" href="#hours">Review hours</a>
-          <a className="btn secondary sm" href="#calendar">Calendar</a>
+          <Link className="btn secondary sm" href="/dashboard/profile">Shop profile</Link>
+          {canBook && role === "owner" && <a className="btn secondary sm" href="#calendar">Calendar</a>}
           <Link className="btn secondary sm" href="/dashboard/crew">Add crew</Link>
         </nav></div>}
       <Notice sp={sp} />

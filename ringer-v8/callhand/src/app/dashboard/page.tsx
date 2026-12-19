@@ -9,6 +9,7 @@ export default async function Overview() {
   const pack = getTradePack(ctx.company.trade_pack);
   const tz = ctx.company.timezone;
   const setupLeft = o.setup.filter((s) => !s.done).length;
+  const nextStep = o.setup.find(s => !s.done);
   const meterColor = o.usage.percent >= 100 ? "var(--emergency)" : o.usage.percent >= 80 ? "var(--urgent)" : "var(--brand)";
 
   return (
@@ -16,19 +17,19 @@ export default async function Overview() {
       <PageHead title="Overview" sub="Your calls, bookings, and priorities at a glance." />
 
       <div className="stats">
-        <div className="stat">
+        <Link className="stat" href="/dashboard/calls">
           <div className="stat-label">Calls answered today</div>
           <div className="stat-value">{o.callsToday}</div>
-        </div>
-        <div className="stat">
+        </Link>
+        <Link className="stat" href="/dashboard/jobs?tab=open" title="View open jobs">
           <div className="stat-label">New jobs today</div>
           <div className="stat-value">{o.jobsBookedToday}</div>
-        </div>
-        <div className="stat">
+        </Link>
+        <Link className="stat" href="#attention">
           <div className="stat-label">Open emergencies</div>
           <div className={`stat-value${o.openEmergencies ? " alert" : ""}`}>{o.openEmergencies}</div>
-        </div>
-        <div className="stat">
+        </Link>
+        <Link className="stat" href="/dashboard/billing">
           <div className="stat-label">Minutes this month</div>
           <div className="stat-value">
             {o.usage.used}
@@ -37,18 +38,25 @@ export default async function Overview() {
           <div className="meter" style={{ marginTop: 6 }} aria-hidden="true">
             <div style={{ width: `${Math.min(100, o.usage.percent)}%`, background: meterColor }} />
           </div>
-        </div>
+        </Link>
       </div>
 
       <div className="grid-3">
         <div className="stack-lg">
-          <section>
+          {nextStep && !o.needsCallback.length && !o.emailsNeedingReply.length && (
+            <Link className="setup-next" href={nextStep.href}>
+              <span><small>Shop setup · {o.setup.length - setupLeft} of {o.setup.length} complete</small>
+                <strong>{nextStep.label}</strong></span>
+              <span aria-hidden="true">→</span>
+            </Link>
+          )}
+          <section id="attention">
             <div className="card-head">
               <h2>Needs your attention</h2>
               <Link href="/dashboard/jobs?tab=open">View jobs</Link>
             </div>
             {o.needsCallback.length + o.emailsNeedingReply.length === 0 ? (
-              <div className="list"><Empty title="All caught up">Nothing is waiting on you right now.</Empty></div>
+              <div className="list"><Empty title="All caught up">No open emergencies, callbacks or email replies.</Empty></div>
             ) : (
               <div className="list">
                 {o.needsCallback.map((j) => <JobItem key={j.id} job={j} tz={tz} pack={pack} />)}

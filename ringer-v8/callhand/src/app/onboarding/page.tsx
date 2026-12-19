@@ -1,3 +1,4 @@
+import CreateButton from "./CreateButton";
 import { shopPhone } from "@/lib/shop-phone";
 import { redirect } from "next/navigation";
 import { supabaseServer } from "@/lib/supabase/server";
@@ -42,9 +43,9 @@ export default async function Onboarding({ searchParams }: { searchParams: Promi
   const packs = listTradePacks();
   return (
     <main className="wrap" style={{ maxWidth: 540, paddingTop: "clamp(20px, 6vh, 64px)" }}>
-      <form action={createCompany} className="card stack">
+      <form action={createCompany} className="card stack setup-form">
         <h1>Set up your shop</h1>
-        <p className="muted">Use the name callers should hear. After this step, you can set booking hours and connect your calendar.</p>
+        <p className="muted">Enter the name callers should hear. Next, review your hours and shop details. Creating your shop leaves your phone line unchanged.</p>
         <div>
           <label htmlFor="name">Business name</label>
           <input id="name" name="name" autoComplete="organization" maxLength={100} required placeholder="e.g. Peel Region Plumbing" />
@@ -69,7 +70,7 @@ export default async function Onboarding({ searchParams }: { searchParams: Promi
             <a href="/privacy" target="_blank" rel="noreferrer">privacy policy</a>, including that callers are told they&apos;ve reached an AI receptionist and that calls are recorded.
           </span>
         </label>
-        <button className="btn" type="submit">Create my shop</button>
+        <CreateButton />
         {sp.error && <p role="alert" className="alert-box err">{sp.error}</p>}
       </form>
     </main>

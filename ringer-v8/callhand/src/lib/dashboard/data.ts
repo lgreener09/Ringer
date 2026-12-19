@@ -284,7 +284,8 @@ export async function getOverview(ctx: Ctx): Promise<Overview> {
     callsToday: calls.filter((k) => inToday(k.created_at)).length,
     jobsBookedToday: allJobs.filter((j) => inToday(j.created_at)).length,
     openEmergencies: openJobs.filter((j) => j.urgency === "emergency").length,
-    needsCallback: openJobs.filter((j) => !j.scheduled_start && j.status === "new"),
+    needsCallback: openJobs.filter((j) => j.urgency === "emergency" || (!j.scheduled_start && j.status === "new"))
+      .sort((a,b) => Number(b.urgency === "emergency") - Number(a.urgency === "emergency")),
     emailsNeedingReply: threads.filter(t => t.status === "needs_human"),
     todaysJobs,
     upcomingJobs: openJobs.filter(j => j.scheduled_start && new Date(j.scheduled_start) >= end &&
@@ -296,7 +297,9 @@ export async function getOverview(ctx: Ctx): Promise<Overview> {
       { label: "Add your crew", done: workers.length > 0, href: "/dashboard/crew" },
       { label: "Get your Ringer number", done: !!c.ai_phone_number, href: "/dashboard/settings#phone" },
       { label: "Receive your first call", done: calls.length > 0, href: "/dashboard/settings#phone" },
-      { label: "Receive your first email", done: threads.length > 0 || ctx.preview, href: "/dashboard/settings#email" },
+      ...(getPlan(c.plan).features.email
+        ? [{ label: "Receive your first email", done: threads.length > 0, href: "/dashboard/settings#email" }]
+        : []),
     ],
   };
 }
