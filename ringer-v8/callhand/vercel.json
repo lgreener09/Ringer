@@ -1,6 +1,16 @@
 {
   "crons": [
-    { "path": "/api/cron/reminders", "schedule": "5 17 * * *" },
-    { "path": "/api/cron/weekly-report", "schedule": "0 13 * * 1" }
+    {
+      "path": "/api/cron/reminders",
+      "schedule": "5 17 * * *"
+    },
+    {
+      "path": "/api/cron/weekly-report",
+      "schedule": "0 13 * * 1"
+    },
+    {
+      "path": "/api/cron/notification-retries",
+      "schedule": "* * * * *"
+    }
   ]
 }
