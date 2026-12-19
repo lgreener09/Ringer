@@ -315,7 +315,13 @@ export async function setWorkerActive(fd: FormData) {
     const { count } = await supabase.from("workers").select("id", { count: "exact", head: true }).eq("active", true);
     if (max !== null && (count ?? 0) >= max) redirect(`/dashboard/crew?limit=${max}`);
   }
-  await supabase.from("workers").update({ active }).eq("id", id);
+  const { data: updated, error: updateError } = await supabase.from("workers")
+    .update({ active })
+    .eq("company_id", ctx.company.id)
+    .eq("id", id)
+    .select("id")
+    .maybeSingle();
+  if (updateError || !updated) redirect("/dashboard/crew?error=Could not update this crew member. Refresh and retry.");
   revalidatePath("/dashboard", "layout");
   redirect("/dashboard/crew?saved=1");
 }
