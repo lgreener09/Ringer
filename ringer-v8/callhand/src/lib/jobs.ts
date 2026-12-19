@@ -1,10 +1,10 @@
 import { normalizedName, phoneKey, phoneVariants } from "@/lib/voice/identity";
 import { supabaseAdmin } from "@/lib/supabase/admin";
 import { getTradePack, getJobType, type Urgency } from "@/lib/trade-packs";
-import { sendJobCard, sendOwnerSummary } from "@/lib/notify";
 import { formatLocal } from "@/lib/scheduling";
 import { getPlan } from "@/lib/plans";
 import { sendCustomerText } from "@/lib/customer-texts";
+import { queueDispatch } from "@/lib/notification-outbox";
 
 export interface CompanyRow {
   id: string;
@@ -174,23 +174,19 @@ export async function createJobFromIntake(company: CompanyRow, intake: Intake) {
   try {
   if (intake.urgency === "emergency" || !crewCards) {
     const destination = company.oncall_phone ?? company.owner_phone ?? worker?.phone;
-    const delivery = await sendJobCard(destination, card);
-    if (delivery !== "accepted") console.error("Emergency/owner job alert not accepted", { jobId: job.id, delivery, hasDestination: Boolean(destination) });
+    await queueDispatch(company.id, card, "dispatch", destination);
   } else {
     const destination = worker?.phone ?? company.oncall_phone;
-    const delivery = await sendJobCard(destination, card);
-    if (delivery !== "accepted") console.error("Crew job alert not accepted", { jobId: job.id, delivery, hasDestination: Boolean(destination) });
+    await queueDispatch(company.id, card, "dispatch", destination);
   }
   } catch {
     console.error("Crew notification failed after job creation", job.id);
   }
   try {
-  await sendOwnerSummary(
-    company.owner_phone,
-    `${intake.urgency.toUpperCase()} ${jobType.label} via ${intake.source}` +
+  if (company.owner_phone) await queueDispatch(company.id, card, "owner", company.owner_phone,
+    `RINGER: ${intake.urgency.toUpperCase()} ${jobType.label} via ${intake.source}` +
       (start ? ` booked ${formatLocal(start.toISOString(), company.timezone)}` : " (ASAP)") +
-      (intake.address ? ` at ${intake.address}` : ""),
-  );
+      (intake.address ? ` at ${intake.address}` : ""));
 
   } catch {
     console.error("Owner notification failed after job creation", job.id);
