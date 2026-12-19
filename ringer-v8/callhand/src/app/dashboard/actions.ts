@@ -291,7 +291,8 @@ export async function addWorker(fd: FormData) {
 
   const supabase = await supabaseServer();
   const max = getPlan(ctx.company.plan).maxWorkers;
-  const { count } = await supabase.from("workers").select("id", { count: "exact", head: true }).eq("active", true);
+  const { count, error: countError } = await supabase.from("workers").select("id", { count: "exact", head: true }).eq("company_id", ctx.company.id).eq("active", true);
+  if (countError || count === null) redirect("/dashboard/crew?error=Could not verify your crew limit. Please retry.");
   if (max !== null && (count ?? 0) >= max) redirect(`/dashboard/crew?limit=${max}`);
   const { data: existing, error } = await supabase.from("workers").select("phone").eq("company_id", ctx.company.id);
   if (error) redirect("/dashboard/crew?error=Could not check the crew list.");
@@ -312,7 +313,8 @@ export async function setWorkerActive(fd: FormData) {
   const supabase = await supabaseServer();
   if (active) {
     const max = getPlan(ctx.company.plan).maxWorkers;
-    const { count } = await supabase.from("workers").select("id", { count: "exact", head: true }).eq("active", true);
+    const { count, error: countError } = await supabase.from("workers").select("id", { count: "exact", head: true }).eq("company_id", ctx.company.id).eq("active", true);
+  if (countError || count === null) redirect("/dashboard/crew?error=Could not verify your crew limit. Please retry.");
     if (max !== null && (count ?? 0) >= max) redirect(`/dashboard/crew?limit=${max}`);
   }
   const { data: updated, error: updateError } = await supabase.from("workers")
@@ -338,7 +340,7 @@ export async function saveSettings(fd: FormData) {
     hours[key] = fd.get(`${key}_on`) && open && close && open < close ? [open, close] : null;
   }
   const supabase = await supabaseServer();
-  await supabase
+  const { error: settingsError } = await supabase
     .from("companies")
     .update({
       name: str(fd, "name") || ctx.company.name,
@@ -361,6 +363,7 @@ export async function saveSettings(fd: FormData) {
         : {}),
     })
     .eq("id", ctx.company.id);
+  if (settingsError) redirect("/dashboard/settings?error=Settings could not be saved. Please retry.");
   revalidatePath("/dashboard", "layout");
   redirect("/dashboard/settings?saved=1");
 }
