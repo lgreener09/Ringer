@@ -106,7 +106,12 @@ export async function POST(req: Request) {
         try {
           results.push({ toolCallId: tc.id, result: await runTool(company, tc.function.name, args, msg) });
         } catch (error) {
-          console.error("Vapi tool failed", { tool: tc.function.name, error });
+          const code = error && typeof error === "object" && "code" in error ? error.code : null;
+          if (tc.function.name === "book_job" && code === "23P01") {
+            results.push({ toolCallId: tc.id, result: "That time was just taken. Call check_availability again and offer the new times." });
+            continue;
+          }
+          console.error("Vapi tool failed", { tool: tc.function.name, code });
           results.push({ toolCallId: tc.id, result: "Unable to confirm that request right now. No booking or change is confirmed. Please contact the shop for assistance." });
         }
       }
