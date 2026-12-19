@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import Link from "next/link";
 import { getCtx, listWorkers } from "@/lib/dashboard/data";
 import { getTradePack } from "@/lib/trade-packs";
@@ -23,6 +24,7 @@ export default async function NewJob({ searchParams }: { searchParams: Promise<{
       <Notice sp={sp} />
 
       <form action={createManualJob} className="card stack-lg">
+        <input type="hidden" name="request_id" value={randomUUID()} />
         <section className="stack">
           <h2>Customer</h2>
           <div className="field-grid">
@@ -91,7 +93,7 @@ export default async function NewJob({ searchParams }: { searchParams: Promise<{
                   <option key={w.id} value={w.id}>{w.name}</option>
                 ))}
               </select>
-              <p className="hint">They get a text with the job details and a map link.</p>
+              <p className="hint">{ctx.company.is_demo ? "Demo jobs don’t send texts." : "Job texts depend on your plan and notification settings."}</p>
             </div>
           </div>
         </section>

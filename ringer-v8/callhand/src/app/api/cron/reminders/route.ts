@@ -18,7 +18,7 @@ export async function GET(req: Request) {
 
   const { data: jobs, error: jobError } = await db
     .from("jobs")
-    .select("id, company_id, scheduled_start, address, customer:customers(name, phone)")
+    .select("id, company_id, scheduled_start, address, customer:customers(company_id, name, phone)")
     .eq("status", "scheduled")
     .gte("scheduled_start", from)
     .lt("scheduled_start", to)
@@ -32,23 +32,32 @@ export async function GET(req: Request) {
   const byId = new Map((companies ?? []).map((c) => [c.id, c]));
 
   let sent = 0;
+  let failed = 0;
   for (const raw of jobs) {
     const j = raw as unknown as {
       id: string; company_id: string; scheduled_start: string; address: string | null;
-      customer: { name: string | null; phone: string | null } | null;
+      customer: { company_id: string; name: string | null; phone: string | null } | null;
     };
     const c = byId.get(j.company_id);
     if (!c || c.is_demo || !j.scheduled_start || !isServiceActive(c.subscription_status)) continue;
-    const tomorrow = shopCalendar(c.timezone, now).days[1].key;
-    if (shopCalendar(c.timezone, new Date(j.scheduled_start)).days[0].key !== tomorrow) continue;
-    const ok = await sendCustomerText(c as TextCompany, "reminder", {
-      id: j.id,
-      scheduled_start: j.scheduled_start,
-      address: j.address,
-      customerName: j.customer?.name ?? null,
-      customerPhone: j.customer?.phone ?? null,
-    });
-    if (ok) sent++;
+    if (!j.customer || j.customer.company_id !== j.company_id) {
+      failed++;
+      continue;
+    }
+    try {
+      const tomorrow = shopCalendar(c.timezone, now).days[1].key;
+      if (shopCalendar(c.timezone, new Date(j.scheduled_start)).days[0].key !== tomorrow) continue;
+      const ok = await sendCustomerText(c as TextCompany, "reminder", {
+        id: j.id,
+        scheduled_start: j.scheduled_start,
+        address: j.address,
+        customerName: j.customer?.name ?? null,
+        customerPhone: j.customer?.phone ?? null,
+      });
+      if (ok) sent++;
+    } catch {
+      failed++;
+    }
   }
-  return NextResponse.json({ sent });
+  return NextResponse.json({ sent, failed }, { status: failed ? 503 : 200 });
 }

@@ -15,6 +15,12 @@ export default async function Overview() {
     <div className="stack-lg">
       <PageHead title="Overview" sub="Your calls, bookings, and priorities at a glance." />
 
+      {o.openEmergencies > 0 && (
+        <div className="alert-box err row" role="status" style={{ justifyContent: "space-between" }}>
+          <strong>{o.openEmergencies} open {o.openEmergencies === 1 ? "emergency" : "emergencies"}</strong>
+          <Link href="/dashboard/jobs?tab=open">Review open jobs</Link>
+        </div>
+      )}
       <div className="stats">
         <div className="stat">
           <div className="stat-label">Calls answered today</div>
@@ -60,7 +66,7 @@ export default async function Overview() {
           <section>
             <div className="card-head">
               <h2>Today&apos;s schedule</h2>
-              <Link href="/dashboard/jobs?tab=today">See all</Link>
+              <Link href="/dashboard/jobs?tab=today">See all ({o.todaysJobs.length})</Link>
             </div>
             <div className="list">
               {o.todaysJobs.length ? (

@@ -1,5 +1,7 @@
 "use server";
 
+import { createHash } from "node:crypto";
+
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { formatInTimeZone, fromZonedTime } from "date-fns-tz";
@@ -201,8 +203,22 @@ export async function createManualJob(fd: FormData) {
   const time = str(fd, "time");
   const slot = date || time ? localStart(date, time, ctx.company.timezone, "/dashboard/jobs/new").toISOString() : null;
 
+  const token = str(fd, "request_id");
+  if (!/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/i.test(token)) {
+    redirect("/dashboard/jobs/new?error=Refresh this form before saving.");
+  }
+  const hash = createHash("sha256").update(JSON.stringify(["ringer.manual", ctx.company.id, token.toLowerCase()])).digest("hex");
+  const manualJobId = [hash.slice(0, 8), hash.slice(8, 12), "8" + hash.slice(13, 16),
+    "a" + hash.slice(17, 20), hash.slice(20, 32)].join("-");
+  const db = await supabaseServer();
+  const existing = () => db.from("jobs").select("id").eq("company_id", ctx.company.id)
+    .eq("source", "manual").eq("id", manualJobId).maybeSingle();
+  const prior = await existing();
+  if (prior.error) redirect("/dashboard/jobs/new?error=Could not verify this request. Check your jobs before retrying.");
+  if (prior.data) redirect(`/dashboard/jobs/${manualJobId}`);
   const { jobId } = await createJobFromIntake(ctx.company as unknown as CompanyRow, {
     source: "manual",
+    manualJobId,
     customerName: name || null,
     customerPhone: phone || null,
     customerEmail: str(fd, "customer_email") || null,
@@ -212,7 +228,8 @@ export async function createManualJob(fd: FormData) {
     summary,
     slotStart: slot,
     workerId: str(fd, "worker_id") || null,
-  }).catch((error: unknown) => {
+  }).catch(async (error: unknown) => {
+    if ((await existing()).data) redirect(`/dashboard/jobs/${manualJobId}`);
     if (error && typeof error === "object" && "code" in error && error.code === "23P01") {
       redirect("/dashboard/jobs/new?error=That time overlaps another job. Choose another time.");
     }
@@ -229,6 +246,7 @@ export async function replyToThread(fd: FormData) {
   const id = str(fd, "id");
   const back = `/dashboard/inbox/${id}`;
   blockInPreview(ctx, back);
+  if (ctx.company.is_demo) redirect(`${back}?error=Email sending is disabled for demo shops.`);
   const body = str(fd, "body");
   if (!body) redirect(`${back}?error=Write a reply first`);
 
@@ -237,6 +255,7 @@ export async function replyToThread(fd: FormData) {
   const { data: thread } = await supabase
     .from("email_threads")
     .select("id, subject, customer:customers(email)")
+    .eq("company_id", ctx.company.id)
     .eq("id", id)
     .maybeSingle();
   const to = (thread as unknown as { customer: { email: string | null } | null } | null)?.customer?.email;
@@ -253,7 +272,7 @@ export async function replyToThread(fd: FormData) {
   });
   if (!messageId) redirect(`${back}?error=The email didn't send. Try again in a minute.`);
 
-  await supabaseAdmin().from("email_messages").insert({
+  const logged = await supabaseAdmin().from("email_messages").insert({
     thread_id: id,
     company_id: c.id,
     direction: "outbound",
@@ -263,7 +282,10 @@ export async function replyToThread(fd: FormData) {
     body,
     provider_message_id: messageId,
   });
-  await supabase.from("email_threads").update({ status: "closed", updated_at: new Date().toISOString() }).eq("id", id);
+  if (logged.error) redirect(`${back}?error=Email sent but history could not be saved. Do not resend.`);
+  const closed = await supabase.from("email_threads").update({ status: "closed", updated_at: new Date().toISOString() })
+    .eq("company_id", c.id).eq("id", id).select("id").single();
+  if (closed.error) redirect(`${back}?error=Email sent. Close this thread manually. Do not resend.`);
   revalidatePath("/dashboard", "layout");
   redirect(`${back}?saved=1`);
 }

@@ -104,6 +104,9 @@ export async function POST(req: Request) {
         !tc || typeof tc.id !== "string" || typeof tc.function?.name !== "string")) {
         return NextResponse.json({ error: "invalid tools" }, { status: 400 });
       }
+      if (!company.is_demo && !isServiceActive(company.subscription_status)) {
+        return NextResponse.json({ error: "line inactive" }, { status: 403 });
+      }
       const results = [];
       for (const tc of msg.toolCallList ?? []) {
         const args = parseArgs(tc.function.arguments);
@@ -241,13 +244,18 @@ async function runTool(company: CompanyRow, name: string, args: Record<string, s
     };
     let resultJob = await replay();
     if (!resultJob && args.slot_start) {
+      const iso = /^(\d{4}-\d{2}-\d{2})T(?:[01]\d|2[0-3]):[0-5]\d(?::[0-5]\d(?:\.\d{1,3})?)?(?:Z|[+-]\d\d:\d\d)$/.exec(args.slot_start);
+      const date = iso && new Date(iso[1] + "T00:00:00Z");
+      if (!iso || !date || !Number.isFinite(date.getTime()) || date.toISOString().slice(0, 10) !== iso[1]) {
+        return "Invalid date or time. Use an exact time returned by check_availability.";
+      }
       const when = new Date(args.slot_start);
       const tz = company.timezone;
       const day = Number.isFinite(when.getTime()) && shopCalendar(tz).days.find(
         d => d.key === formatInTimeZone(when, tz, "yyyy-MM-dd"));
       const hours = day && company.business_hours[["sun","mon","tue","wed","thu","fri","sat"][day.index]];
       const finish = new Date(when.getTime() + jobType.duration_minutes * 60000);
-      if (!day || !hours || !/(Z|[+-]\d\d:\d\d)$/.test(args.slot_start)
+      if (!day || !hours
           || when.getTime() < Date.now() + 3600000
           || formatInTimeZone(when, tz, "HH:mm") < hours[0]
           || formatInTimeZone(finish, tz, "yyyy-MM-dd HH:mm:ss.SSS") > day.key + " " + hours[1] + ":00.000") {
