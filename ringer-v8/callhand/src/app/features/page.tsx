@@ -16,7 +16,7 @@ const GROUPS: { id: string; title: string; lead: string; items: [string, string]
     title: "Phone answering",
     lead: "Picks up when you can't, day or night, and handles the caller like your best dispatcher.",
     items: [
-      ["Answers 24/7", "Missed calls, after-hours, weekends and holidays. Nobody waits on hold."],
+      ["Answers 24/7", "Missed calls, after-hours, weekends and holidays."],
       ["Keeps your number", "Works through call forwarding. Customers call the number they already know."],
       ["Honest from the first second", "Every call starts with your business name and lets the caller know they've reached your AI receptionist and that the call is recorded."],
       ["Safety first", "Gas smell, water near the electrical panel or sewage with someone feeling ill: it tells the caller what to do and who to call before anything else."],
@@ -31,10 +31,10 @@ const GROUPS: { id: string; title: string; lead: string; items: [string, string]
   {
     id: "email",
     title: "Email answering",
-    lead: "Customer emails get a real reply in minutes, not tomorrow.",
+    lead: "On email plans, customers can choose an opening by replying to your shop.",
     items: [
       ["Your own job address", "Forward your business email to it, or put it on your website."],
-      ["Replies in minutes", "With the same safe next steps as the phone line, and open times to book."],
+      ["Automated replies", "With the same safe next steps as the phone line, and open times to book."],
       ["Books by reply", "The customer answers with the time that suits them and the job lands on your schedule."],
       ["Sent from your shop", "Replies go out in your shop's name and are signed the way you choose."],
       ["Knows what not to answer", "Invoices, complaints, sales pitches and anything unusual go to your Inbox for you to handle."],
@@ -44,13 +44,13 @@ const GROUPS: { id: string; title: string; lead: string; items: [string, string]
   {
     id: "dispatch",
     title: "Booking and dispatch",
-    lead: "From ringing phone to a job on the calendar and a text in your crew's pocket.",
+    lead: "Booking plans turn calls into scheduled jobs. Your shop decides who to send.",
     items: [
       ["Books inside your hours", "Routine jobs go into open slots during the hours you set. Emergencies go to on-call any time."],
-      ["No double-booking", "Every time slot is checked again just before it's booked."],
+      ["Calendar checks", "Connect Google Calendar to check for busy events on your primary calendar when booking."],
       ["Right-sized appointments", "Each type of job gets its own length: a running toilet is shorter than a water heater."],
       ["Job cards by text", "Customer, phone, problem, address and a one-tap map link, texted to whoever is going."],
-      ["Emergencies jump the line", "Texted to your on-call phone the moment the call ends."],
+      ["Emergencies jump the line", "Flagged for follow-up, with on-call alerts when texting is enabled."],
       ["Owner summaries", "A one-line text to you for every new job, wherever you are."],
       ["Weekly results", "Every Monday: calls answered, after-hours calls caught, jobs booked and emergencies handled."],
     ],
@@ -75,7 +75,7 @@ const GROUPS: { id: string; title: string; lead: string; items: [string, string]
     items: [
       ["Overview", "Calls today, new jobs, open emergencies, minutes used, and what needs you right now."],
       ["Jobs", "Open, today, upcoming and done, with search. Mark on the way or done, reschedule, reassign, cancel."],
-      ["Add jobs yourself", "For calls you took, walk-ins and repeat customers. Your crew still gets the text."],
+      ["Add jobs yourself", "For calls you took, walk-ins and repeat customers. Assign a crew member from the job page."],
       ["Calls", "Every answered call with its summary, and whether it became a job or a message."],
       ["Inbox", "Emails that need a person, with reply from the dashboard."],
       ["Customers", "Everyone who called or emailed, with their full history of jobs, calls and emails."],
@@ -88,7 +88,7 @@ const GROUPS: { id: string; title: string; lead: string; items: [string, string]
     title: "Plans and billing",
     lead: "Simple monthly pricing with no surprises.",
     items: [
-      ["Free 30-day pilot", "Set up with you on a 15-minute call. No card needed."],
+      ["Free 30-day pilot", "Guided setup for your shop. No card needed."],
       ["Month to month", "No contract. Change or cancel your plan anytime."],
       ["Minute alerts", "A text at 80% and 100% of your monthly minutes, with a meter in the dashboard."],
       ["Card and invoices", "Update your card and download invoices yourself."],
@@ -101,7 +101,7 @@ const GROUPS: { id: string; title: string; lead: string; items: [string, string]
     lead: "Built in Ontario, with Canadian privacy law in mind.",
     items: [
       ["Clear notice on every call", "Callers always know the call is recorded and answered by an AI receptionist, not a person."],
-      ["Local Canadian numbers", "Your Ringer line is a local Canadian number, not a 1-800 line."],
+      ["Number availability", "Ask about local number options for your area during setup."],
       ["Your data stays yours", "We never sell customer details or use them for our own marketing."],
       ["Privacy policy", "Written for PIPEDA. Customers can ask to see or delete their information."],
     ],
@@ -147,7 +147,7 @@ export default function Features() {
         <section className="mk-section mk-features-hero">
           <div className="mk-container">
             <h1>Everything {APP_NAME} does</h1>
-            <p className="mk-lead">A front office for your shop: it answers calls and emails, keeps customers safe until you arrive, books the job and gets it to your crew.</p>
+            <p className="mk-lead">Start with phone answering. Compare plans for scheduling, email and crew updates. Texts require messaging setup and are disabled in the demo.</p>
             <nav className="mk-jump" aria-label="Jump to section">
               {GROUPS.map((g) => (
                 <a key={g.id} href={`#${g.id}`}>{g.title}</a>
@@ -192,7 +192,7 @@ export default function Features() {
         <section id="compare" className="mk-section">
           <div className="mk-container">
             <h2>Compare plans</h2>
-            <p className="mk-lead-sm">Every plan starts with a free 30-day pilot.</p>
+            <p className="mk-lead-sm">Every plan starts with a free 30-day pilot. Text features require messaging setup.</p>
             <div className="mk-table-wrap">
               <table className="mk-table">
                 <thead>

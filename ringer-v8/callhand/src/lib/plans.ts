@@ -43,7 +43,7 @@ export const PLANS: Record<PlanId, Plan> = {
     bullets: [
       "Answers missed and after-hours calls",
       "Safe next steps for the caller",
-      "Emergencies texted to you instantly",
+      "On-call alerts when texting is enabled",
       "Missed-call text-back",
       "Call summaries and recordings",
       "100 minutes a month",
