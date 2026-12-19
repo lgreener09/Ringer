@@ -388,7 +388,7 @@ export async function saveProfile(fd: FormData) {
     if (q && a) faq.push({ q, a });
   }
   const supabase = await supabaseServer();
-  await supabase
+  const { data: saved, error: saveError } = await supabase
     .from("companies")
     .update({
       services_offered: t("services_offered"),
@@ -399,7 +399,10 @@ export async function saveProfile(fd: FormData) {
       emergency_notes: t("emergency_notes"),
       faq,
     })
-    .eq("id", ctx.company.id);
+    .eq("id", ctx.company.id)
+    .select("id")
+    .maybeSingle();
+  if (saveError || !saved) redirect("/dashboard/profile?error=Profile could not be saved. Please retry.");
   revalidatePath("/dashboard", "layout");
   redirect("/dashboard/profile?saved=1");
 }
@@ -411,7 +414,8 @@ export async function acceptTerms() {
   blockInPreview(ctx, "/dashboard");
   const { TERMS_VERSION } = await import("@/lib/terms");
   const supabase = await supabaseServer();
-  await supabase.rpc("accept_terms", { p_company: ctx.company.id, p_terms_version: TERMS_VERSION });
+  const { error: termsError } = await supabase.rpc("accept_terms", { p_company: ctx.company.id, p_terms_version: TERMS_VERSION });
+  if (termsError) redirect("/dashboard?error=Could not record terms acceptance. Please retry.");
   revalidatePath("/dashboard", "layout");
   redirect("/dashboard?saved=1");
 }
