@@ -30,6 +30,11 @@ export async function findOpenSlots(
   const days = opts.days ?? 5;
   const max = opts.max ?? 3;
   const step = opts.stepMinutes ?? 60;
+  if (!Number.isInteger(durationMinutes) || durationMinutes <= 0 ||
+      !Number.isInteger(days) || days < 0 || !Number.isInteger(max) || max < 1 ||
+      !Number.isInteger(step) || step < 1) {
+    throw new Error("Invalid booking search window");
+  }
   const now = opts.now ?? new Date();
   const tz = company.timezone;
 
@@ -87,8 +92,9 @@ export async function findOpenSlots(
 /** True if no scheduled/dispatched job overlaps [start, start + duration). */
 export async function isSlotFree(companyId: string, startIso: string, durationMinutes: number): Promise<boolean> {
   const start = new Date(startIso);
+  if (!Number.isFinite(start.getTime()) || !Number.isInteger(durationMinutes) || durationMinutes <= 0) return false;
   const end = addMinutes(start, durationMinutes);
-  if (!Number.isFinite(start.getTime()) || !Number.isFinite(durationMinutes) || durationMinutes <= 0) return false;
+  if (!Number.isFinite(end.getTime())) return false;
   const { count, error } = await supabaseAdmin()
     .from("jobs")
     .select("id", { count: "exact", head: true })
