@@ -9,7 +9,6 @@ import { buildAssistant, validCallerId } from "@/lib/voice/assistant";
 import { createJobFromIntake, type CompanyRow } from "@/lib/jobs";
 import { findOpenSlots, formatLocal, isSlotFree } from "@/lib/scheduling";
 import { getTradePack, getJobType, type Urgency } from "@/lib/trade-packs";
-import { sendOwnerSummary } from "@/lib/notify";
 import { getPlan, isServiceActive } from "@/lib/plans";
 import { shouldThrottle, afterCallUsage } from "@/lib/usage";
 import { sendCustomerText } from "@/lib/customer-texts";
@@ -311,6 +310,6 @@ async function runTool(company: CompanyRow, name: string, args: Record<string, s
     return `Tell the caller the outcome: ${result}`;
   }
 
-  await sendOwnerSummary(company.owner_phone, `Unknown tool requested on a call: ${name}`);
+  console.error("Unknown voice tool requested");
   return "Sorry, I couldn't do that. Take a message instead.";
 }

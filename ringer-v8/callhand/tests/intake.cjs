@@ -82,3 +82,32 @@ test("manual demo intake never contacts notification providers",async()=>{
   await createJobFromIntake({...company,is_demo:true},{source:"manual",urgency:"emergency"});
   assert.deepEqual(attempts,[]);
 });
+
+test("daily reminders use shop dates over Toronto spring DST and exclude demos", async()=>{
+  const sent=[];
+  const jobs=["2027-03-14T04:59Z","2027-03-14T05:00Z","2027-03-15T03:59Z","2027-03-15T04:00Z"]
+    .map((scheduled_start,id)=>({scheduled_start,id,company_id:"a"}));
+  jobs.push({...jobs[1],id:4,company_id:"demo"});
+  const shops=["a","demo"].map(id=>({id,is_demo:id==="demo",timezone:"America/Toronto"}));
+  const db={from(){return this},select(){return this},eq(){return this},gte(){return this},lt(){return this},
+    limit:()=>({data:jobs}),in:()=>({data:shops})};
+  const {GET}=load("app/api/cron/reminders/route",{
+    ...load("lib/voice/calendar",{},"shopCalendar"),
+    Date:class extends Date{constructor(...args){super(...(args.length?args:["2027-03-13T17:15Z"]))}},
+    cronAuthorized:req=>req.allowed, supabaseAdmin:()=>db, isServiceActive:()=>true,
+    sendCustomerText:async(c,k,j)=>sent.push(j.id), NextResponse:{json:(body,opts)=>opts||body}
+  },"GET");
+  assert.equal((await GET({})).status,401);
+  assert.equal((await GET({allowed:true})).sent,2);
+  assert.deepEqual(sent,[1,2]);
+});
+test("manual appointments reject partial, past, invalid and skipped local times",()=>{
+  const {localStart}=load("app/dashboard/actions",{
+    redirect:url=>{throw Error(url)},fromZonedTime:s=>new Date(s+"Z"),
+    formatInTimeZone:d=>d.toISOString().slice(0,16).replace("T"," ").replace("02:30","03:30")
+  },"localStart");
+  for(const [d,t] of [["2099-01-01",""],["2001-01-01","11:00"],["2099-02-31","09:00"],["2099-03-08","02:30"]]){
+    assert.throws(()=>localStart(d,t,"UTC","/new"),/error=/);
+  }
+  assert.equal(localStart("2099-01-01","10:00","UTC","/new").getUTCHours(),10);
+});
