@@ -164,17 +164,26 @@ export async function createJobFromIntake(company: CompanyRow, intake: Intake) {
   // Emergencies go to the on-call phone immediately; scheduled work goes to the assigned worker.
   // Plans without crew job cards send everything to the owner's/on-call phone.
   const crewCards = getPlan(company.plan).features.jobCardsToCrew;
+  try {
   if (intake.urgency === "emergency" || !crewCards) {
     await sendJobCard(company.oncall_phone ?? company.owner_phone ?? worker?.phone, card);
   } else {
     await sendJobCard(worker?.phone ?? company.oncall_phone, card);
   }
+  } catch {
+    console.error("Crew notification failed after job creation", job.id);
+  }
+  try {
   await sendOwnerSummary(
     company.owner_phone,
     `${intake.urgency.toUpperCase()} ${jobType.label} via ${intake.source}` +
       (start ? ` booked ${formatLocal(start.toISOString(), company.timezone)}` : " (ASAP)") +
       (intake.address ? ` at ${intake.address}` : ""),
   );
+
+  } catch {
+    console.error("Owner notification failed after job creation", job.id);
+  }
 
   // Text the homeowner: booking confirmation, or receipt for emergencies.
   const textJob = {
@@ -184,8 +193,13 @@ export async function createJobFromIntake(company: CompanyRow, intake: Intake) {
     customerName: intake.customerName ?? null,
     customerPhone: intake.customerPhone ?? null,
   };
+  try {
   if (start) await sendCustomerText(company, "confirmation", textJob);
   else if (intake.urgency === "emergency") await sendCustomerText(company, "emergency_ack", textJob);
+
+  } catch {
+    console.error("Customer notification failed after job creation", job.id);
+  }
 
   return result;
 }
