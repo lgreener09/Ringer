@@ -1,3 +1,4 @@
+import { smsConfigured } from "@/lib/notify";
 import { getCtx } from "@/lib/dashboard/data";
 import { inboundAddress } from "@/lib/email";
 import { getTradePack } from "@/lib/trade-packs";
@@ -29,6 +30,11 @@ export default async function Settings({ searchParams }: { searchParams: Promise
   return (
     <div className="stack-lg" style={{ maxWidth: 860 }}>
       <PageHead title="Settings" sub="How your line answers, when it books, and where texts go." />
+      {!preview && !c.is_demo && !smsConfigured() && (
+        <div className="alert-box err" role="status">
+          Texting is off. Check open jobs here and call the crew directly for urgent work.
+        </div>
+      )}
       {sp.welcome && <div className="alert-box info">You&apos;re set up. Add your hours and crew, then connect your phone and email below.</div>}
       <Notice sp={sp} />
 
@@ -46,7 +52,7 @@ export default async function Settings({ searchParams }: { searchParams: Promise
             </ol>
           </>
         ) : (
-          <p className="muted" style={{ margin: 0 }}>We&apos;re setting up your number. You&apos;ll get a text when it&apos;s ready.</p>
+          <p className="muted" style={{ margin: 0 }}>We&apos;re setting up your number. Check here for your assigned number.</p>
         )}
       </section>
 

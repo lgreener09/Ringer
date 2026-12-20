@@ -1,3 +1,4 @@
+import { smsConfigured } from "@/lib/notify";
 import Link from "next/link";
 import { getCtx, getOverview, emergencyDeliveryChecks } from "@/lib/dashboard/data";
 import { getTradePack } from "@/lib/trade-packs";
@@ -14,6 +15,11 @@ export default async function Overview() {
   return (
     <div className="stack-lg">
       <PageHead title="Overview" sub="Your calls, bookings, and priorities at a glance." />
+      {!ctx.preview && !ctx.company.is_demo && !smsConfigured() && (
+        <div className="alert-box err" role="status">
+          Texting is off. Check open jobs here and call the crew directly for urgent work.
+        </div>
+      )}
 
       {checks === null && <div className="alert-box err" role="alert">SMS tracking unavailable. Verify open emergencies directly with the crew.</div>}
       {checks?.map(id => (

@@ -37,7 +37,7 @@ function fixture(options = {}) {
   };
   const run = load("src/lib/notification-outbox.ts",{
     supabaseAdmin:()=>db, getPlan:()=>({features:{}}), getJobType:()=>({label:"Leak"}),
-    getTradePack:()=>({}), jobCardText:()=>"fixture", smsConfigured:()=>true,
+    getTradePack:()=>({}), jobCardText:()=>"fixture", smsConfigured:()=>!options.disabled,
     trackedSms:async (...args)=>{calls.push(args);if(options.err)throw options.err;
       return {sid:"SM1",status:options.status||"queued",errorCode:options.code}},
     escalateEmergency:async id=>{mail.push(id);if(options.err)throw options.err},
@@ -87,4 +87,30 @@ test("unauthorized cron does no work",async()=>{
     cronAuthorized:()=>false,NextResponse:{json:(_,r)=>r},
   },"GET");
   assert.equal((await get({})).status,401);
+});
+test("SMS off triggers immediate escalation path without delayed stale texts",async()=>{
+  const f=fixture({disabled:true});await f.run();
+  assert.equal(f.calls.length,0);
+  assert.equal(f.writes[0].status,"exhausted");
+  assert.equal(f.claims.length,2);
+});
+test("only one production runner can send the requested inbox check",async()=>{
+  for(const [environment,fail] of [["preview",false],["production",false],["production",true]]){
+    let state="requested", sends=0;
+    const db={from(){return {
+      update(p){this.patch=p;return this},select(){return this},gte(){return this},
+      eq(k,v){if(k==="state")this.expected=v;return this},
+      async single(){if(this.patch.state)state=this.patch.state;return {data:{state}}},
+      async maybeSingle(){if(this.expected!==state)return {data:null};return this.single()}
+    }}};
+    const check=load("src/lib/notification-check.ts",{
+      supabaseAdmin:()=>db,process:{env:{VERCEL_ENV:environment}},
+      sendAlertCheck:async()=>{sends++;if(fail)throw Error()}
+    },"checkAlertChannel");
+    const results=await Promise.allSettled([check(),check()]);
+    await check();
+    assert.equal(sends,environment==="production"?1:0);
+    assert.equal(state,environment==="preview"?"requested":fail?"failed":"accepted");
+    assert.equal(results.filter(r=>r.status==="rejected").length,fail?1:0);
+  }
 });

@@ -50,7 +50,8 @@ async function deliver(item: Alert) {
       ? oncall || owner || worker : worker || oncall || owner;
     if (item.kind === "owner" && (!owner || owner === primary)) return skipped;
     to = item.kind === "owner" ? owner : primary;
-    if (!to || !smsConfigured()) return retry(item, "missing_configuration");
+    if (!smsConfigured()) return { ...unknown, status: "exhausted", last_error: "sms_disabled" };
+    if (!to) return retry(item, "missing_destination");
     body = jobCardText({
       id: item.job_id, urgency: j.urgency, source: j.source, summary: j.summary,
       jobTypeLabel: getJobType(getTradePack(c.trade_pack), j.job_type).label,

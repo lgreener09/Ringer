@@ -34,12 +34,15 @@ export async function sendFounderEmail(to: string, subject: string, text: string
 }
 
 // Propagate failures to the worker so a rejected email remains actionable.
-export async function escalateEmergency(jobId: string) {
+async function sendAlert(jobId: string | null) {
   const to = env("EMERGENCY_ALERT_EMAIL");
   const result = await smtp().sendMail({
     from: `Ringer <${env("SMTP_USER")}>`, to,
-    subject: "Urgent RINGER emergency alert needs manual follow-up",
-    text: `Crew SMS delivery could not be confirmed for job ${jobId}. Check the current job and contact the on-call shop immediately. Verify dispatch directly.`,
+    subject: jobId === null ? "RINGER alert delivery test" : "Urgent RINGER emergency alert needs manual follow-up",
+    text: jobId === null ? "This is a test of RINGER’s emergency email channel. No customer job was created. No action is required." : `Crew SMS delivery could not be confirmed for job ${jobId}. Check the current job and contact the on-call shop immediately. Verify dispatch directly.`,
   });
   if (!result.accepted.length || result.rejected.length) throw Error("Escalation rejected");
 }
+
+export function escalateEmergency(jobId: string) { return sendAlert(jobId); }
+export function sendAlertCheck() { return sendAlert(null); }
