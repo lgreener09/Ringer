@@ -41,3 +41,18 @@ test("overlapping usage retries keep a stable event and advance only the differe
  assert.deepEqual(submitted[0],submitted[1]);assert.deepEqual(saved,[4,7]);
  assert.deepEqual(submitted.map(a=>a[1]),[4,4,3]);
 });
+test("sandbox setup rejects live keys, defaults to read-only and reuses the catalog",async()=>{
+ const {configure,testKey}=require("../ops/stripe-sandbox.cjs");
+ assert.throws(()=>testKey("sk_live_fixture"));assert.throws(()=>testKey(""));
+ assert.equal(testKey("sk_test_fixture"),"sk_test_fixture");
+ const meters=[],prices=[];
+ const s={billing:{meters:{list:()=>meters,create:v=>{
+   const m={...v,id:"m",status:"active",livemode:false};meters.push(m);return m;
+ }}},prices:{list:({lookup_keys})=>({data:prices.filter(p=>lookup_keys.includes(p.lookup_key))}),
+ create:v=>{const p={...v,id:v.lookup_key,active:true,livemode:false,recurring:{...v.recurring,interval_count:1}};prices.push(p);return p}}};
+ await configure(s,PLANS);assert.equal(meters.length+prices.length,0);
+ const first=await configure(s,PLANS,true);
+ assert.deepEqual(await configure(s,PLANS,true),first);
+ assert.equal(meters.length,1);assert.deepEqual(prices.map(p=>p.unit_amount),[4900,14900,30,29900,25]);
+ prices[0].currency="usd";await assert.rejects(configure(s,PLANS,true),/mismatch/);
+});

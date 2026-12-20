@@ -8,3 +8,11 @@ Run `bash ops/backup.sh` from a trusted host with Bash, PostgreSQL client tools 
 4. For a drill, use a new isolated PostgreSQL target with matching Supabase roles, auth schema, user references, extensions and an empty public schema. Disable external workers and outgoing integrations. Decrypt with age into a private temporary directory on encrypted storage. Check the archive with pg_restore --list and restore with pg_restore --exit-on-error --single-transaction. Verify tenant access, job counts, call links and unprocessed notifications before enabling any workers. Reconcile meter reservations and message receipts first to avoid replaying charges or alerts. Remove the temporary plaintext after verification.
 
 This contains private customer records. It excludes Supabase Auth accounts, file storage, external recordings, provider settings and credentials. Maintain a separate recovery path for those dependencies. The automated drill uses synthetic users and no production secrets.
+
+# Stripe sandbox
+
+Use a dedicated sandbox and Node 24 with installed app dependencies. Load a sandbox STRIPE_SECRET_KEY via a secret manager into the process. Run `node ops/stripe-sandbox.cjs` for a read-only check. Run `node ops/stripe-sandbox.cjs --apply` only in the intended sandbox to create missing RINGER catalog entries. The output includes price IDs and a meter event name. Repeat the read-only check to verify. Never paste credentials into tickets or commit them.
+
+Use an isolated test deployment with a separate database. Register its /api/stripe/webhook endpoint for checkout.session.completed and customer.subscription.created, updated and deleted events. Store the signing secret as STRIPE_WEBHOOK_SECRET and set the sandbox key, returned STRIPE_PRICE_* settings, STRIPE_METER_EVENT_NAME and NEXT_PUBLIC_APP_URL only on that test deployment. The meter ID itself is informational. Keep tax settings consistent with the business configuration.
+
+Before a live rollout verify checkout, cancellation, renewal, duplicate webhook handling and invoice totals in the sandbox. Check the Pro and Crew minute thresholds and reconcile any pending usage submissions with Stripe before retrying stale events. Live checkout requires an independent live catalog, confirmed account activation and production credentials.
