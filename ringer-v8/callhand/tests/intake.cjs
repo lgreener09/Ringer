@@ -171,3 +171,17 @@ test("active shop filters precede the inbox limit and errors surface",async()=>{
   await assert.rejects(listThreads({company:{id:"a"}},"attention"),/unavailable/);
   assert.deepEqual(queries,[["company_id","a"],["status","needs_human"],"limit"]);
 });
+
+test("simultaneous scheduled retries with equivalent offsets record one visit and one set of effects", async () => {
+  const {book, jobs, attempts, date} = fixture();
+  const submit = time => book({urgency:"routine", slot_start:date+"T"+time});
+  const responses = await Promise.all([
+    submit("15:00:00Z"), submit("10:00:00-05:00"), submit("15:00:00.000Z")
+  ]);
+  for (const result of responses) assert.match(result, /^Booked/);
+  assert.match(await submit("10:00:00-04:00"), /No change/);
+  assert.equal(jobs.size, 1);
+  const visit = [...jobs.values()][0];
+  assert.equal(visit.scheduled_start, date+"T15:00:00.000Z");
+  assert.deepEqual(attempts, [[visit.company_id, visit.id], "customer"]);
+});
