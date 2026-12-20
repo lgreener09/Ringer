@@ -48,3 +48,25 @@ psql -X -v ON_ERROR_STOP=1 -f tests/account-access.sql
 psql -X -v ON_ERROR_STOP=1 -f tests/meter.sql
 psql -X -v ON_ERROR_STOP=1 -c 'begin' -f tests/outbox.sql -c 'rollback'
 echo 'Synthetic restore, call isolation and emergency outbox checks passed.'
+
+# Test the exact public-schema export with a short-lived local age key.
+age-keygen -o "$tmp/key" 2>/dev/null
+export BACKUP_DIR="$tmp"
+BACKUP_RECIPIENT=$(age-keygen -y "$tmp/key")
+export BACKUP_RECIPIENT
+archive=$(bash ops/backup.sh)
+head -c 100 "$archive" > "$tmp/truncated"
+if age -d -i "$tmp/key" "$tmp/truncated" >/dev/null 2>&1; then exit 1; fi
+age -d -i "$tmp/key" "$archive" > "$tmp/app.dump"
+createdb appcheck
+# The synthetic fixture has an empty auth.users table. Restore external dependencies first.
+pg_dump --schema=auth -Fc restored > "$tmp/auth-fixture.dump"
+pg_restore --exit-on-error --dbname=appcheck "$tmp/auth-fixture.dump"
+psql -X -v ON_ERROR_STOP=1 -d appcheck -c 'create extension if not exists btree_gist; create extension if not exists pgcrypto;'
+pg_restore --list "$tmp/app.dump" > "$tmp/toc"
+# New databases already have public. Skip only its CREATE entry.
+sed -i '/ SCHEMA - public /d' "$tmp/toc"
+pg_restore --use-list="$tmp/toc" --exit-on-error --single-transaction --dbname=appcheck "$tmp/app.dump"
+test "$(psql -XAt -d appcheck -v ON_ERROR_STOP=1 -c "select count(*) from public.calls c join public.jobs j on c.job_id=j.id and j.company_id=c.company_id where c.vapi_call_id='fixture'")" = 1
+psql -X -d appcheck -v ON_ERROR_STOP=1 -f tests/call-review.sql
+echo 'Encrypted application archive restored and truncated file rejected.'
