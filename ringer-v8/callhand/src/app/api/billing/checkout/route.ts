@@ -1,3 +1,4 @@
+import { checkCatalog } from "@/lib/billing/catalog";
 import { billingAllowed, checkoutReady } from "@/lib/billing/access";
 import { NextResponse } from "next/server";
 import { requireCompany } from "@/lib/supabase/server";
@@ -19,6 +20,11 @@ export async function POST(req: Request) {
     return NextResponse.redirect(new URL("/dashboard/billing", appUrl),303);
   if (!checkoutReady(plan)) return NextResponse.json({error:"Checkout unavailable"},{status:503});
   const s = stripe();
+  try { await checkCatalog(s, plan); }
+  catch {
+    console.error("Stripe plan validation failed", plan);
+    return NextResponse.json({ error: "Plan unavailable. No checkout started." }, {status:503});
+  }
 
   // One Stripe customer per shop, created on first checkout.
   let customerId = (company as { stripe_customer_id?: string | null }).stripe_customer_id ?? null;

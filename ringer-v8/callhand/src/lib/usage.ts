@@ -25,12 +25,15 @@ export function periodStart(company: Pick<UsageCompany, "current_period_start">,
 }
 
 export async function minutesUsed(companyId: string, since: Date, db: ReturnType<typeof supabaseAdmin>): Promise<number> {
-  const { data } = await db
-    .from("calls")
-    .select("duration_seconds")
-    .eq("company_id", companyId)
-    .gte("created_at", since.toISOString());
-  const seconds = (data ?? []).reduce((sum, r) => sum + (r.duration_seconds ?? 0), 0);
+  let seconds = 0;
+  for (let offset = 0; ; offset += 500) {
+    const { data, error } = await db.from("calls").select("duration_seconds")
+      .eq("company_id", companyId).gte("created_at", since.toISOString())
+      .order("created_at").order("id").range(offset, offset + 499);
+    if (error || !data) throw Error("Usage lookup failed");
+    seconds += data.reduce((sum, r) => sum + (r.duration_seconds ?? 0), 0);
+    if (data.length < 500) break;
+  }
   // Round each period total up to whole minutes, like carriers do.
   return Math.ceil(seconds / 60);
 }
@@ -93,24 +96,25 @@ export async function afterCallUsage(company: UsageCompany): Promise<void> {
   }
 
   if (plan.overagePerMinuteCad !== null && u.overage > 0 && company.stripe_customer_id && company.subscription_status === "active") {
-    const { data: rep } = await db
-      .from("usage_reports")
-      .select("overage_minutes_reported")
-      .eq("company_id", company.id)
-      .eq("period_start", u.periodStart.toISOString())
-      .maybeSingle();
-    const already = rep?.overage_minutes_reported ?? 0;
-    const delta = u.overage - already;
-    if (delta > 0) {
-      const ok = await reportOverageMinutes(company.stripe_customer_id, delta);
-      if (ok) {
-        await db.from("usage_reports").upsert({
-          company_id: company.id,
-          period_start: u.periodStart.toISOString(),
-          overage_minutes_reported: u.overage,
-          updated_at: new Date().toISOString(),
-        });
-      }
+    const period = u.periodStart.toISOString();
+    // One reservation may predate this call. Finish it, then report only the remainder.
+    for (let pass = 0; pass < 2; pass++) {
+      const { data, error } = await db.rpc("reserve_usage", {
+        p_shop: company.id, p_customer: company.stripe_customer_id, p_period: period, p_total: u.overage,
+      }).maybeSingle();
+      if (error) throw Error("Usage reservation needs review");
+      if (!data) return;
+      const range = data as { previous_total: number; next_total: number; event_time: number };
+      const key = ["ringer",company.id,u.periodStart.getTime(),range.previous_total,range.next_total].join("-");
+      const ok = await reportOverageMinutes(company.stripe_customer_id, range.next_total - range.previous_total, key, Number(range.event_time));
+      if (!ok) throw Error("Meter submission incomplete");
+      const saved = await db.from("usage_reports").update({
+        overage_minutes_reported: range.next_total, pending_until_minute: null, pending_since: null,
+        pending_customer: null, updated_at: new Date().toISOString(),
+      }).eq("company_id",company.id).eq("period_start",period).eq("pending_customer",company.stripe_customer_id)
+        .eq("pending_until_minute",range.next_total).eq("overage_minutes_reported",range.previous_total);
+      if (saved.error) throw Error("Usage confirmation incomplete");
+      if (range.next_total >= u.overage) return;
     }
   }
 }

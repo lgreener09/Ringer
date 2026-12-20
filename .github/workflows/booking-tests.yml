@@ -5,6 +5,7 @@ on:
       - 'ringer-v8/callhand/src/**'
       - 'ringer-v8/callhand/supabase/migrations/**'
       - 'ringer-v8/callhand/tests/**'
+      - 'ringer-v8/callhand/ops/**'
       - 'ringer-v8/callhand/package.json'
       - '.github/workflows/booking-tests.yml'
   pull_request:
@@ -12,6 +13,7 @@ on:
       - 'ringer-v8/callhand/src/**'
       - 'ringer-v8/callhand/supabase/migrations/**'
       - 'ringer-v8/callhand/tests/**'
+      - 'ringer-v8/callhand/ops/**'
       - 'ringer-v8/callhand/package.json'
       - '.github/workflows/booking-tests.yml'
 jobs:
@@ -28,5 +30,7 @@ jobs:
       - run: npm ci
       - run: npm run typecheck
       - run: npm test
+      - name: Install age for synthetic backup verification
+        run: sudo apt-get update -qq && sudo apt-get install -y age
       - name: Verify isolated PostgreSQL recovery
         run: bash tests/recovery.sh
