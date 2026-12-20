@@ -4,7 +4,7 @@ import { formatLocal } from "@/lib/scheduling";
 
 let client: ReturnType<typeof twilio> | null = null;
 function tw() {
-  if (!client) client = twilio(env("TWILIO_ACCOUNT_SID"), env("TWILIO_AUTH_TOKEN"));
+  if (!client) client = twilio(env("TWILIO_ACCOUNT_SID"), env("TWILIO_AUTH_TOKEN"), { timeout: 5000 });
   return client;
 }
 
@@ -66,4 +66,11 @@ export async function sendJobCard(to: string | null | undefined, job: JobCard) {
 export async function sendOwnerSummary(to: string | null | undefined, text: string) {
   if (!to) return;
   await sendSms(to, `${APP_NAME}: ${text}`.slice(0, 1500));
+}
+
+// Outbox reads the original SID on subsequent runs. A network error during
+// creation has an indeterminate outcome, so let the worker escalate it.
+export async function trackedSms(to: string, body: string, sid: string | null) {
+  if (sid) return tw().messages(sid).fetch();
+  return tw().messages.create({ from: env("TWILIO_SMS_FROM"), to, body });
 }

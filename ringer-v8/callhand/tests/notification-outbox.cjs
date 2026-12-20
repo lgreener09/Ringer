@@ -1,0 +1,116 @@
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const { stripTypeScriptTypes } = require("node:module");
+const fs = require("node:fs");
+
+function load(path, deps, name) {
+  const src = stripTypeScriptTypes(fs.readFileSync(path, "utf8"))
+    .replace(/^import .*$/gm, "").replace(/export /g, "");
+  return Function(...Object.keys(deps), src+"\nreturn "+name)(...Object.values(deps));
+}
+
+function fixture(options = {}) {
+  const writes = [], calls = [], mail = [], claims = [];
+  const item = { id:"row", company_id:"shop", job_id:"job", lease:"token", emergency:true,
+    kind:"dispatch", sid:null, attempts:1, created_at:new Date().toISOString(), ...options.item };
+  const db = {
+    async rpc(name,args) {
+      claims.push(args);
+      return {data:claims.length===1?[item]:[]};
+    },
+    from(table) {
+      const filters = {};
+      return {
+        eq(k,v){filters[k]=v;return this}, select(){return this},
+        update(v){writes.push(v);return this},
+        async single(){
+          if(table==="notification_outbox"){
+            assert.deepEqual(filters,{company_id:"shop",id:"row",lease:"token",status:"sending"});
+            return {data:options.lost?null:{id:"row"}};
+          }
+          if(table==="companies") return {data:{oncall_phone:"primary",owner_phone:"owner",is_demo:options.demo}};
+          assert.deepEqual(filters,{company_id:"shop",id:"job"});
+          return {data:{urgency:"emergency",status:"new",...options.job}};
+        }
+      };
+    }
+  };
+  const run = load("src/lib/notification-outbox.ts",{
+    supabaseAdmin:()=>db, getPlan:()=>({features:{}}), getJobType:()=>({label:"Leak"}),
+    getTradePack:()=>({}), jobCardText:()=>"fixture", smsConfigured:()=>!options.disabled,
+    trackedSms:async (...args)=>{calls.push(args);if(options.err)throw options.err;
+      return {sid:"SM1",status:options.status||"queued",errorCode:options.code}},
+    escalateEmergency:async id=>{mail.push(id);if(options.err)throw options.err},
+    console:{error(){}}
+  },"processNotificationOutbox");
+  return {run:()=>run(2,"shop","job"),writes,calls,mail,claims};
+}
+
+test("immediate work is job scoped and queued SMS retains its SID",async()=>{
+  const f=fixture();await f.run();
+  assert.deepEqual(f.claims,[{p_company:"shop",p_job:"job",p_limit:2}]);
+  assert.equal(f.calls[0][0],"primary");
+  assert.equal(f.writes[0].status,"accepted");
+  assert.equal(f.writes[0].sid,"SM1");
+});
+for(const [status,expected] of [["sent","accepted"],["delivered","delivered"],["undelivered","exhausted"],["failed","exhausted"]]){
+  test("poll "+status+" without another submission",async()=>{
+    const f=fixture({item:{sid:"SM1"},status});await f.run();
+    assert.deepEqual(f.calls,[["","","SM1"]]);assert.equal(f.writes[0].status,expected);
+  });
+}
+for(const [name,options,status] of [
+  ["ambiguous timeout",{err:Error()},"unknown"],
+  ["API throttled",{err:{status:429}},"pending"],
+  ["temporary rejection",{status:"failed",code:30003},"pending"],
+  ["attempt cap",{item:{attempts:5},err:{status:429}},"exhausted"],
+  ["poll timeout",{item:{sid:"SM1"},err:Error()},"accepted"],
+  ["long overdue",{item:{sid:"SM1",created_at:"2000-01-01"}},"unknown"],
+]){
+  test(name,async()=>{const f=fixture(options);await f.run();assert.equal(f.writes[0].status,status)});
+}
+for(const options of [{demo:true},{job:{status:"cancelled"}},{job:{customer:{company_id:"other"}}},{job:{worker:{company_id:"other"}}}]){
+  test("suppress "+JSON.stringify(options),async()=>{
+    const f=fixture(options);await f.run();assert.equal(f.calls.length,0);
+  });
+}
+test("independent email escalation with retry on SMTP failure",async()=>{
+  for(const err of [null, Error()]){
+    const f=fixture({item:{kind:"escalation"},err});await f.run();
+    assert.deepEqual(f.mail,["job"]);assert.equal(f.calls.length,0);
+    assert.equal(f.writes[0].status,err?"pending":"emailed");
+  }
+});
+test("lost lease cannot report success",async()=>assert.rejects(fixture({lost:true}).run()));
+test("unauthorized cron does no work",async()=>{
+  const get=load("src/app/api/cron/notification-retries/route.ts",{
+    cronAuthorized:()=>false,NextResponse:{json:(_,r)=>r},
+  },"GET");
+  assert.equal((await get({})).status,401);
+});
+test("SMS off triggers immediate escalation path without delayed stale texts",async()=>{
+  const f=fixture({disabled:true});await f.run();
+  assert.equal(f.calls.length,0);
+  assert.equal(f.writes[0].status,"exhausted");
+  assert.equal(f.claims.length,2);
+});
+test("only one production runner can send the requested inbox check",async()=>{
+  for(const [environment,fail] of [["preview",false],["production",false],["production",true]]){
+    let state="requested", sends=0;
+    const db={from(){return {
+      update(p){this.patch=p;return this},select(){return this},gte(){return this},
+      eq(k,v){if(k==="state")this.expected=v;return this},
+      async single(){if(this.patch.state)state=this.patch.state;return {data:{state}}},
+      async maybeSingle(){if(this.expected!==state)return {data:null};return this.single()}
+    }}};
+    const check=load("src/lib/notification-check.ts",{
+      supabaseAdmin:()=>db,process:{env:{VERCEL_ENV:environment}},
+      sendAlertCheck:async()=>{sends++;if(fail)throw Error()}
+    },"checkAlertChannel");
+    const results=await Promise.allSettled([check(),check()]);
+    await check();
+    assert.equal(sends,environment==="production"?1:0);
+    assert.equal(state,environment==="preview"?"requested":fail?"failed":"accepted");
+    assert.equal(results.filter(r=>r.status==="rejected").length,fail?1:0);
+  }
+});

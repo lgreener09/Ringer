@@ -1,11 +1,12 @@
+import { smsConfigured } from "@/lib/notify";
 import Link from "next/link";
-import { getCtx, getOverview } from "@/lib/dashboard/data";
+import { getCtx, getOverview, emergencyDeliveryChecks } from "@/lib/dashboard/data";
 import { getTradePack } from "@/lib/trade-packs";
 import { Empty, Icon, JobItem, PageHead, ThreadItem } from "./ui";
 
 export default async function Overview() {
   const ctx = await getCtx();
-  const o = await getOverview(ctx);
+  const [o, checks] = await Promise.all([getOverview(ctx), emergencyDeliveryChecks(ctx)]);
   const pack = getTradePack(ctx.company.trade_pack);
   const tz = ctx.company.timezone;
   const setupLeft = o.setup.filter((s) => !s.done).length;
@@ -14,7 +15,19 @@ export default async function Overview() {
   return (
     <div className="stack-lg">
       <PageHead title="Overview" sub="Your calls, bookings, and priorities at a glance." />
+      {!ctx.preview && !ctx.company.is_demo && !smsConfigured() && (
+        <div className="alert-box err" role="status">
+          Texting is off. Check open jobs here and call the crew directly for urgent work.
+        </div>
+      )}
 
+      {checks === null && <div className="alert-box err" role="alert">SMS tracking unavailable. Verify open emergencies directly with the crew.</div>}
+      {checks?.map(id => (
+        <div key={id} className="alert-box err row" role="alert">
+          <strong>Emergency SMS delivery unconfirmed. Contact the crew directly.</strong>
+          <Link href={`/dashboard/jobs/${id}`}>Review job {id.slice(0, 8)}</Link>
+        </div>
+      ))}
       {o.openEmergencies > 0 && (
         <div className="alert-box err row" role="status" style={{ justifyContent: "space-between" }}>
           <strong>{o.openEmergencies} open {o.openEmergencies === 1 ? "emergency" : "emergencies"}</strong>

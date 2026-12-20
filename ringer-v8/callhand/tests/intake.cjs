@@ -36,7 +36,9 @@ function fixture() {
     ...load("lib/voice/calendar", {}, "shopCalendar"),
     validCallerId:s=>s, createHash:require("node:crypto").createHash,
     supabaseAdmin:()=>db, getTradePack:()=>({}), getJobType:()=>({id:"tap",label:"Tap",duration_minutes:60}),
-    getPlan:()=>({features:{booking:true}}), sendJobCard:fail("crew"), sendOwnerSummary:fail("owner"),
+    getPlan:()=>({features:{booking:true}}), processNotificationOutbox:async(limit,cid,jid)=>{
+      attempts.push([cid,jid]); throw Error("worker offline");
+    },
     sendCustomerText:fail("customer"), console:{error(){}}, isSlotFree:async()=>true,
     formatLocal:s=>s, formatInTimeZone:(d,tz,fmt)=>fmt==="yyyy-MM-dd"?d.toISOString().slice(0,10):
       fmt==="HH:mm"?d.toISOString().slice(11,16):d.toISOString().slice(0,-1).replace("T"," ")
@@ -50,12 +52,14 @@ function fixture() {
     {customer_name:"Sam",callback_number:"+14165550123",urgency:"emergency",...args},{call:{id:call}});
   return {jobs,attempts,book,date,createJobFromIntake,company};
 }
-test("concurrent emergency retries persist once despite all three providers throwing",async()=>{
+test("concurrent emergency retries persist once despite worker and customer SMS errors",async()=>{
   const {jobs,attempts,book}=fixture();
   const results=await Promise.all([book(),book(),book()]);
   for(const result of results) assert.match(result,/recorded your emergency/);
   assert.equal(jobs.size,1);
-  assert.deepEqual(attempts,["crew","owner","customer"]);
+  const saved=[...jobs.values()][0];
+  assert.equal(saved.queue_alerts,true);
+  assert.deepEqual(attempts,[[saved.company_id,saved.id],"customer"]);
   await book({},"b");
   assert.equal(jobs.size,2);
 });
@@ -70,7 +74,7 @@ test("scheduled replay, changed time, cancelled visit and closing boundary",asyn
   [...jobs.values()][0].status="cancelled";
   assert.match(await at("16:00"),/No change/);
   assert.equal(jobs.size,1);
-  assert.equal(attempts.length,3);
+  assert.equal(attempts.length,2);
 });
 test("no write without a call ID",async()=>{
   const {book,jobs}=fixture();

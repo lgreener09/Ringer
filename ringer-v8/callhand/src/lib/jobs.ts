@@ -1,10 +1,8 @@
 import { normalizedName, phoneKey, phoneVariants } from "@/lib/voice/identity";
 import { supabaseAdmin } from "@/lib/supabase/admin";
 import { getTradePack, getJobType, type Urgency } from "@/lib/trade-packs";
-import { sendJobCard, sendOwnerSummary } from "@/lib/notify";
-import { formatLocal } from "@/lib/scheduling";
-import { getPlan } from "@/lib/plans";
 import { sendCustomerText } from "@/lib/customer-texts";
+import { processNotificationOutbox } from "@/lib/notification-outbox";
 
 export interface CompanyRow {
   id: string;
@@ -135,6 +133,7 @@ export async function createJobFromIntake(company: CompanyRow, intake: Intake) {
       company_id: company.id,
       ...(intake.source === "call" && intake.voiceJobId ? { id: intake.voiceJobId } : {}),
       ...(intake.source === "manual" && intake.manualJobId ? { id: intake.manualJobId } : {}),
+      queue_alerts: !company.is_demo,
       customer_id: customerId,
       worker_id: worker?.id ?? null,
       source: intake.source,
@@ -155,42 +154,9 @@ export async function createJobFromIntake(company: CompanyRow, intake: Intake) {
   // Keep simulated calls in the dashboard without paging a real crew or owner.
   if (company.is_demo) return result;
 
-  const card = {
-    id: job.id as string,
-    urgency: intake.urgency,
-    jobTypeLabel: jobType.label,
-    summary: intake.summary,
-    customerName: intake.customerName ?? null,
-    customerPhone: intake.customerPhone ?? null,
-    address: intake.address ?? null,
-    scheduledStart: start?.toISOString() ?? null,
-    timezone: company.timezone,
-    source: intake.source,
-  };
-
-  // Emergencies go to the on-call phone immediately; scheduled work goes to the assigned worker.
-  // Plans without crew job cards send everything to the owner's/on-call phone.
-  const crewCards = getPlan(company.plan).features.jobCardsToCrew;
-  try {
-  if (intake.urgency === "emergency" || !crewCards) {
-    await sendJobCard(company.oncall_phone ?? company.owner_phone ?? worker?.phone, card);
-  } else {
-    await sendJobCard(worker?.phone ?? company.oncall_phone, card);
-  }
-  } catch {
-    console.error("Crew notification failed after job creation", job.id);
-  }
-  try {
-  await sendOwnerSummary(
-    company.owner_phone,
-    `${intake.urgency.toUpperCase()} ${jobType.label} via ${intake.source}` +
-      (start ? ` booked ${formatLocal(start.toISOString(), company.timezone)}` : " (ASAP)") +
-      (intake.address ? ` at ${intake.address}` : ""),
-  );
-
-  } catch {
-    console.error("Owner notification failed after job creation", job.id);
-  }
+  // The insert trigger queues alerts in the same transaction as the job.
+  try { await processNotificationOutbox(2, company.id, job.id); }
+  catch { console.error("Immediate notification delivery failed", { jobId: job.id }); }
 
   // Text the homeowner: booking confirmation, or receipt for emergencies.
   const textJob = {
