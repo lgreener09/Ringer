@@ -38,7 +38,27 @@ select id,'call','routine','Restore fixture' from public.companies where slug='d
 insert into public.calls(company_id,job_id,vapi_call_id)
 select company_id,id,'fixture' from public.jobs where summary='Restore fixture';
 SQL
-pg_dump -Fc --file="$tmp/fixture.dump" fixture
+# Rehearse the full-database streaming pipeline used for manual uploads.
+# Use disposable identities and the isolated local socket, never AWS or production.
+age-keygen -o "$tmp/key" 2>/dev/null
+age-keygen -o "$tmp/unrelated" 2>/dev/null
+BACKUP_RECIPIENT=$(age-keygen -y "$tmp/key")
+export BACKUP_RECIPIENT
+pg_dump --dbname="$PGDATABASE" --no-password --format=custom |
+  age -r "$BACKUP_RECIPIENT" -o "$tmp/full.age"
+if age -d -i "$tmp/unrelated" "$tmp/full.age" >/dev/null 2>&1; then
+  echo 'Unexpected decryption with unrelated identity' >&2
+  exit 1
+fi
+# A missing final byte must be rejected even when the header is intact.
+head -c -1 "$tmp/full.age" > "$tmp/incomplete.age"
+if age -d -i "$tmp/key" "$tmp/incomplete.age" >/dev/null 2>&1; then
+  echo 'Unexpected decryption of incomplete archive' >&2
+  exit 1
+fi
+age -d -i "$tmp/key" "$tmp/full.age" > "$tmp/fixture.dump"
+pg_restore --list "$tmp/fixture.dump" >/dev/null
+echo 'Full encrypted dump verified. Wrong key and missing final byte rejected.'
 createdb restored
 pg_restore --exit-on-error --single-transaction --dbname=restored "$tmp/fixture.dump"
 export PGDATABASE=restored
@@ -50,11 +70,16 @@ psql -X -v ON_ERROR_STOP=1 -c 'begin' -f tests/outbox.sql -c 'rollback'
 echo 'Synthetic restore, call isolation and emergency outbox checks passed.'
 
 # Test the exact public-schema export with a short-lived local age key.
-age-keygen -o "$tmp/key" 2>/dev/null
-export BACKUP_DIR="$tmp"
-BACKUP_RECIPIENT=$(age-keygen -y "$tmp/key")
-export BACKUP_RECIPIENT
+export BACKUP_DIR="$tmp/app-backups"
+mkdir "$BACKUP_DIR"
+# A failed export must publish nothing and remove temporary files.
+if PGDATABASE=missing_fixture bash ops/backup.sh >/dev/null 2>&1; then
+  echo 'Export of a missing database unexpectedly succeeded' >&2
+  exit 1
+fi
+test -z "$(ls -A "$BACKUP_DIR")"
 archive=$(bash ops/backup.sh)
+test "$(stat -c %a "$archive")" = 600
 head -c 100 "$archive" > "$tmp/truncated"
 if age -d -i "$tmp/key" "$tmp/truncated" >/dev/null 2>&1; then exit 1; fi
 age -d -i "$tmp/key" "$archive" > "$tmp/app.dump"
@@ -69,4 +94,7 @@ sed -i '/ SCHEMA - public /d' "$tmp/toc"
 pg_restore --use-list="$tmp/toc" --exit-on-error --single-transaction --dbname=appcheck "$tmp/app.dump"
 test "$(psql -XAt -d appcheck -v ON_ERROR_STOP=1 -c "select count(*) from public.calls c join public.jobs j on c.job_id=j.id and j.company_id=c.company_id where c.vapi_call_id='fixture'")" = 1
 psql -X -d appcheck -v ON_ERROR_STOP=1 -f tests/call-review.sql
+psql -X -d appcheck -v ON_ERROR_STOP=1 -f tests/account-access.sql
+psql -X -d appcheck -v ON_ERROR_STOP=1 -f tests/meter.sql
+psql -X -d appcheck -v ON_ERROR_STOP=1 -c 'begin' -f tests/outbox.sql -c 'rollback'
 echo 'Encrypted application archive restored and truncated file rejected.'
