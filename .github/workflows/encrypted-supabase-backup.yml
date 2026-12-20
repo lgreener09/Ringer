@@ -1,0 +1,49 @@
+name: Encrypted Supabase backup (manual)
+
+# Intentionally manual until the destination, encryption key, and restore test are configured.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  backup:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - name: Check required secrets
+        env:
+          DB_URL: ${{ secrets.RINGER_BACKUP_DATABASE_URL }}
+          AGE_RECIPIENT: ${{ secrets.RINGER_BACKUP_AGE_RECIPIENT }}
+          AWS_ACCESS_KEY_ID: ${{ secrets.RINGER_BACKUP_AWS_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.RINGER_BACKUP_AWS_SECRET_ACCESS_KEY }}
+          AWS_REGION: ${{ secrets.RINGER_BACKUP_AWS_REGION }}
+          S3_BUCKET: ${{ secrets.RINGER_BACKUP_S3_BUCKET }}
+        run: |
+          set -euo pipefail
+          for name in DB_URL AGE_RECIPIENT AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY AWS_REGION S3_BUCKET; do
+            if [ -z "${!name:-}" ]; then echo "Missing backup configuration: $name" >&2; exit 1; fi
+          done
+      - name: Install backup tools
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq postgresql-client age awscli
+      - name: Encrypted backup to private S3 storage
+        env:
+          DB_URL: ${{ secrets.RINGER_BACKUP_DATABASE_URL }}
+          AGE_RECIPIENT: ${{ secrets.RINGER_BACKUP_AGE_RECIPIENT }}
+          AWS_ACCESS_KEY_ID: ${{ secrets.RINGER_BACKUP_AWS_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.RINGER_BACKUP_AWS_SECRET_ACCESS_KEY }}
+          AWS_DEFAULT_REGION: ${{ secrets.RINGER_BACKUP_AWS_REGION }}
+          S3_BUCKET: ${{ secrets.RINGER_BACKUP_S3_BUCKET }}
+        run: |
+          set -euo pipefail
+          umask 077
+          stamp="$(date -u +%Y%m%dT%H%M%SZ)"
+          file="ringer-${stamp}.dump.age"
+          pg_dump --dbname="$DB_URL" --format=custom --no-owner --no-acl | age -r "$AGE_RECIPIENT" -o "$file"
+          test -s "$file"
+          aws s3 cp "$file" "s3://$S3_BUCKET/ringer/$file" --only-show-errors
+          rm -f "$file"
+          echo "Encrypted backup uploaded successfully. Restore verification remains required."
