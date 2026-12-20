@@ -1,0 +1,39 @@
+import Link from "next/link";
+import { supabaseServer } from "@/lib/supabase/server";
+import { reviewCall } from "./actions";
+import { fmtPhone } from "./ui";
+
+const reasons: Record<string,string> = {
+  possible_missed: "Possible missed call",
+  unlinked_booking: "Booking attempted without a linked job",
+  missing_report: "Call report overdue",
+};
+
+export async function CallReview({ company, timezone, compact = false }: {
+  company: string; timezone: string; compact?: boolean;
+}) {
+  const db = await supabaseServer();
+  const { data, count, error } = await db.from("call_review")
+    .select("id,first_seen,caller,reason", { count: "exact" }).eq("company_id", company)
+    .order("first_seen", { ascending: true }).limit(compact ? 1 : 20);
+  if (error) return <div role="alert" className="alert-box err">Call monitoring unavailable. Check your call logs directly.</div>;
+  if (!data?.length) return null;
+  if (compact) return <div className="alert-box info row" role="status">
+    <strong>{count} {count === 1 ? "call needs" : "calls need"} review</strong>
+    <Link href="/dashboard/calls">Review calls</Link>
+  </div>;
+  const when = new Intl.DateTimeFormat("en-CA", { timeZone: timezone, dateStyle: "medium", timeStyle: "short" });
+  return <section className="card stack" style={{marginBottom:16}}>
+    <h2>Needs review ({count})</h2>
+    <p className="muted">Check existing jobs before calling back or booking. Reviewing clears the flag without contacting anyone.</p>
+    {data.map(row => <form key={row.id} action={reviewCall} className="spread" style={{flexWrap:"wrap",gap:10}}>
+      <input type="hidden" name="id" value={row.id}/>
+      <div style={{minWidth:0,overflowWrap:"anywhere"}}>
+        <strong>{reasons[row.reason]}</strong>
+        <div>{fmtPhone(row.caller) || "Unknown number"} · {when.format(new Date(row.first_seen))}</div>
+      </div>
+      <button className="btn secondary" style={{minHeight:44}}>Mark reviewed</button>
+    </form>)}
+    {(count ?? 0)>20 && <p>Showing the oldest 20. Review a call to see the next one.</p>}
+  </section>;
+}

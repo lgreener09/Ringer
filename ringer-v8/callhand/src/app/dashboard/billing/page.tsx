@@ -1,3 +1,5 @@
+import { checkoutReady } from "@/lib/billing/access";
+import { smsConfigured } from "@/lib/notify";
 import { format } from "date-fns";
 import { getCtx, getUsage } from "@/lib/dashboard/data";
 import { PLANS, PLAN_ORDER, getPlan } from "@/lib/plans";
@@ -21,14 +23,17 @@ export default async function Billing({ searchParams }: { searchParams: Promise<
   const plan = getPlan(company.plan);
   const usage = await getUsage(ctx);
   const barColor = usage.percent >= 100 ? "var(--emergency)" : usage.percent >= 80 ? "var(--urgent)" : "var(--brand)";
-  const hasStripe = !!company.stripe_customer_id;
-  const subscribed = company.subscription_status === "active" || company.subscription_status === "past_due";
+  const owner = !ctx.preview && ctx.role === "owner" && !company.is_demo;
+  const hasStripe = !!(owner && company.stripe_customer_id && process.env.STRIPE_SECRET_KEY);
+  const subscribed = !!company.stripe_subscription_id && !["canceled","incomplete_expired"].includes(company.subscription_status ?? "");
 
   return (
     <div className="stack-lg">
       <PageHead title="Plan & billing" sub="Your plan, minutes used this month, and invoices." />
-      {sp.success && <div className="alert-box ok">Thanks! Your subscription is set up. It can take a minute to show here.</div>}
+      {sp.success && <div className="alert-box ok">Checkout returned. Check your subscription status below before trying again.</div>}
 
+      {!ctx.preview && !owner && <div className="alert-box info">Billing changes are available to the owner of a live shop.</div>}
+      {owner && !subscribed && !PLAN_ORDER.some(checkoutReady) && <div className="alert-box info">Online checkout is not available yet. Your current plan stays in place.</div>}
       <section className="card stack">
         <div className="spread">
           <div>
@@ -39,6 +44,7 @@ export default async function Billing({ searchParams }: { searchParams: Promise<
           </div>
           {hasStripe && !ctx.preview && (
             <form action="/api/billing/portal" method="post">
+                    <input type="hidden" name="company_id" value={company.id} />
               <button className="btn secondary" type="submit">Card and invoices</button>
             </form>
           )}
@@ -56,7 +62,7 @@ export default async function Billing({ searchParams }: { searchParams: Promise<
               ? plan.overagePerMinuteCad !== null
                 ? `${usage.overage} extra minutes × $${plan.overagePerMinuteCad.toFixed(2)} = $${(usage.overage * plan.overagePerMinuteCad).toFixed(2)} on your next bill.`
                 : `You're ${usage.overage} minutes over. Calls are kept short until next month. Upgrade to Pro for full coverage.`
-              : `We text you at 80% and 100% so there are no surprises.`}
+              : smsConfigured() ? "Usage texts are sent at 80% and 100%." : "Check your usage here while texts are off."}
           </p>
         </div>
       </section>
@@ -82,12 +88,14 @@ export default async function Billing({ searchParams }: { searchParams: Promise<
                 <ul style={{ margin: 0, paddingLeft: 18, color: "var(--ink-2)" }}>
                   {p.bullets.map((b) => <li key={b}>{b}</li>)}
                 </ul>
-                {ctx.preview ? null : current && subscribed ? null : subscribed ? (
+                {!owner || (subscribed ? current || !hasStripe : !checkoutReady(id)) ? null : subscribed ? (
                   <form action="/api/billing/portal" method="post">
+                    <input type="hidden" name="company_id" value={company.id} />
                     <button className="btn secondary" type="submit">Switch plan</button>
                   </form>
                 ) : (
                   <form action="/api/billing/checkout" method="post">
+                    <input type="hidden" name="company_id" value={company.id} />
                     <input type="hidden" name="plan" value={id} />
                     <button className="btn" type="submit">Choose {p.name}</button>
                   </form>

@@ -2,13 +2,15 @@ name: Booking regression tests
 on:
   push:
     paths:
-      - 'ringer-v8/callhand/src/lib/**'
+      - 'ringer-v8/callhand/src/**'
+      - 'ringer-v8/callhand/supabase/migrations/**'
       - 'ringer-v8/callhand/tests/**'
       - 'ringer-v8/callhand/package.json'
       - '.github/workflows/booking-tests.yml'
   pull_request:
     paths:
-      - 'ringer-v8/callhand/src/lib/**'
+      - 'ringer-v8/callhand/src/**'
+      - 'ringer-v8/callhand/supabase/migrations/**'
       - 'ringer-v8/callhand/tests/**'
       - 'ringer-v8/callhand/package.json'
       - '.github/workflows/booking-tests.yml'
@@ -26,3 +28,5 @@ jobs:
       - run: npm ci
       - run: npm run typecheck
       - run: npm test
+      - name: Verify isolated PostgreSQL recovery
+        run: bash tests/recovery.sh

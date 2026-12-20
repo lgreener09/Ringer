@@ -56,6 +56,23 @@ function parseArgs(a: unknown): Record<string, string> {
   return (a ?? {}) as Record<string, string>;
 }
 
+// Only set positive flags so delayed webhooks cannot undo an earlier observation.
+async function observe(company: CompanyRow, msg: VapiMessage, phase: "start" | "attempt" | "finish") {
+  const ref = msg.call?.id;
+  if (typeof ref !== "string" || !ref.trim()) return false;
+  const caller = phoneKey(msg.call?.customer?.number ?? msg.customer?.number);
+  try {
+    const { error } = await supabaseAdmin().from("call_watch").upsert({
+      company_id: company.id, call_ref: ref, ...(caller ? {caller} : {}),
+      ...(phase === "attempt" ? {attempted:true} : {}),
+      ...(phase === "finish" ? {finished:true} : {}),
+    }, { onConflict: "company_id,call_ref" });
+    if (!error) return true;
+  } catch { /* Keep voice intake available if monitoring fails. */ }
+  console.error("Call monitoring write failed", phase, company.id);
+  return false;
+}
+
 export async function POST(req: Request) {
   const secret = process.env.VAPI_SERVER_SECRET;
   if (!secret || req.headers.get("x-vapi-secret") !== secret) {
@@ -95,7 +112,7 @@ export async function POST(req: Request) {
           },
         });
       }
-      const throttled = await shouldThrottle(company);
+      const [throttled] = await Promise.all([shouldThrottle(company), observe(company,msg,"start")]);
       return NextResponse.json({ assistant: buildAssistant(company, { throttled, callerNumber: msg.call?.customer?.number ?? msg.customer?.number }) });
     }
 
@@ -107,6 +124,7 @@ export async function POST(req: Request) {
       if (!company.is_demo && !isServiceActive(company.subscription_status)) {
         return NextResponse.json({ error: "line inactive" }, { status: 403 });
       }
+      if (msg.toolCallList.some(tc => tc.function.name === "book_job")) await observe(company,msg,"attempt");
       const results = [];
       for (const tc of msg.toolCallList ?? []) {
         const args = parseArgs(tc.function.arguments);
@@ -126,9 +144,10 @@ export async function POST(req: Request) {
     }
 
     case "end-of-call-report": {
+      if (typeof msg.call?.id !== "string" || !msg.call.id.trim()) return NextResponse.json({error:"missing call id"},{status:400});
       const transcript = msg.artifact?.transcript ?? msg.transcript ?? null;
       const summary = msg.analysis?.summary ?? msg.summary ?? null;
-      await supabaseAdmin()
+      const { error: callError } = await supabaseAdmin()
         .from("calls")
         .upsert(
           {
@@ -139,10 +158,14 @@ export async function POST(req: Request) {
             transcript,
             recording_url: msg.artifact?.recordingUrl ?? msg.recordingUrl ?? null,
             ended_reason: msg.endedReason ?? null,
-            duration_seconds: msg.durationSeconds ? Math.round(msg.durationSeconds) : null,
+            duration_seconds: typeof msg.durationSeconds === "number" ? Math.round(msg.durationSeconds) : null,
           },
           { onConflict: "vapi_call_id" },
         );
+      if (callError || !(await observe(company,msg,"finish"))) {
+        console.error("Call report persistence incomplete", company.id);
+        return NextResponse.json({error:"report unavailable"},{status:503});
+      }
       // Missed-call text-back: the caller hung up before we got their details.
       const caller = msg.call?.customer?.number ?? msg.customer?.number ?? null;
       const ownPhones = [company.owner_phone, company.oncall_phone].filter(Boolean);
@@ -291,12 +314,13 @@ async function runTool(company: CompanyRow, name: string, args: Record<string, s
     const { jobId, jobTypeLabel, start } = resultJob;
 
     if (msg.call?.id) {
-      await supabaseAdmin()
+      const { error: callError } = await supabaseAdmin()
         .from("calls")
         .upsert(
           { company_id: company.id, vapi_call_id: msg.call.id, from_number: callerNumber, job_id: jobId },
           { onConflict: "vapi_call_id" },
         );
+      if (callError) console.error("Saved job needs call reconciliation",company.id,jobId);
     }
     if (args.urgency === "emergency") {
       const outcome = company.is_demo
@@ -310,7 +334,7 @@ async function runTool(company: CompanyRow, name: string, args: Record<string, s
       const reference = company.is_demo && customerPhone && phoneKey(customerPhone) === phoneKey(callerNumber)
         ? ` Give the caller this private booking code once, digit by digit, to keep for return calls: ${bookingCode(company.id, jobId, customerPhone).split("").join(" ")}.`
         : "";
-      return `Booked. Say aloud: "Your ${appointment} is booked for ${label}."${reference}`;
+      return `Booked. If the same day and date were already spoken and accepted, confirm just the local time and appointment type. Otherwise say: "Your ${appointment} is booked for ${label}."${reference}`;
     }
     const result = company.is_demo
       ? "Demo request recorded. No appointment or real dispatch. Do not promise a callback."

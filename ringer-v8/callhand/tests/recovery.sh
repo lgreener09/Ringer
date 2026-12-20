@@ -1,0 +1,48 @@
+#!/usr/bin/env bash
+# Local, disposable cluster only. No production credentials or network listeners.
+set -euo pipefail
+umask 077
+export PATH="$(pg_config --bindir):$PATH"
+tmp=$(mktemp -d)
+cleanup() {
+  if [[ -e "$tmp/cluster/postmaster.pid" ]]; then
+    pg_ctl -D "$tmp/cluster" -m fast -w stop || return 1
+  fi
+  rm -rf -- "$tmp"
+}
+trap cleanup EXIT
+unset PGSERVICE PGHOSTADDR PGPASSWORD PGOPTIONS
+export PGHOST="$tmp" PGUSER=postgres PGDATABASE=fixture
+initdb -U postgres -D "$tmp/cluster" --auth-local=trust --auth-host=reject >/dev/null
+pg_ctl -D "$tmp/cluster" -o "-k $tmp -c listen_addresses=''" -w start
+createdb fixture
+psql -X -v ON_ERROR_STOP=1 <<'SQL'
+create role anon;
+create role authenticated;
+create role service_role bypassrls;
+create schema auth;
+create table auth.users(id uuid primary key);
+create function auth.uid() returns uuid language sql stable as $$
+ select nullif(current_setting('request.jwt.claim.sub',true),'')::uuid
+$$;
+grant usage on schema auth to authenticated, service_role;
+alter default privileges in schema public grant all on tables to service_role;
+alter default privileges in schema public grant select on tables to authenticated;
+SQL
+for file in supabase/migrations/*.sql; do
+  psql -X -v ON_ERROR_STOP=1 -f "$file" >/dev/null
+done
+psql -X -v ON_ERROR_STOP=1 <<'SQL'
+insert into public.jobs(company_id,source,urgency,summary)
+select id,'call','routine','Restore fixture' from public.companies where slug='demo';
+insert into public.calls(company_id,job_id,vapi_call_id)
+select company_id,id,'fixture' from public.jobs where summary='Restore fixture';
+SQL
+pg_dump -Fc --file="$tmp/fixture.dump" fixture
+createdb restored
+pg_restore --exit-on-error --single-transaction --dbname=restored "$tmp/fixture.dump"
+export PGDATABASE=restored
+test "$(psql -XAt -v ON_ERROR_STOP=1 -c "select count(*) from public.calls c join public.jobs j on c.job_id=j.id and c.company_id=j.company_id where c.vapi_call_id='fixture' and j.summary='Restore fixture'")" = 1
+psql -X -v ON_ERROR_STOP=1 -f tests/call-review.sql
+psql -X -v ON_ERROR_STOP=1 -c 'begin' -f tests/outbox.sql -c 'rollback'
+echo 'Synthetic restore, call isolation and emergency outbox checks passed.'

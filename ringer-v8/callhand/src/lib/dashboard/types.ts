@@ -122,4 +122,5 @@ export interface CustomerText {
 export interface Ctx {
   company: Company;
   preview: boolean;
+  role?: string;
 }

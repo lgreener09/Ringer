@@ -1,3 +1,4 @@
+import { CallReview } from "./call-review";
 import { smsConfigured } from "@/lib/notify";
 import Link from "next/link";
 import { getCtx, getOverview, emergencyDeliveryChecks } from "@/lib/dashboard/data";
@@ -34,6 +35,7 @@ export default async function Overview() {
           <Link href="/dashboard/jobs?tab=open">Review open jobs</Link>
         </div>
       )}
+      {!ctx.preview && <CallReview compact company={ctx.company.id} timezone={tz}/>}
       <div className="stats">
         <div className="stat">
           <div className="stat-label">Calls answered today</div>

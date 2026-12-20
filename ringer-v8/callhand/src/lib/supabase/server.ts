@@ -60,16 +60,16 @@ export interface CurrentCompany {
 }
 
 /** Signed-in user's company, or redirect to login/onboarding. V1: one company per user. */
-export async function requireCompany(): Promise<{ company: CurrentCompany; userId: string }> {
+export async function requireCompany(): Promise<{ company: CurrentCompany; userId: string; role: string }> {
   const supabase = await supabaseServer();
   const { data: auth } = await supabase.auth.getUser();
   if (!auth.user) redirect("/login");
 
   const { data: membership } = await supabase
     .from("company_members")
-    .select("company_id")
+    .select("company_id,role")
     .eq("user_id", auth.user.id)
-    .limit(1)
+    .order("created_at").order("company_id").limit(1)
     .maybeSingle();
   if (!membership) redirect("/onboarding");
 
@@ -80,5 +80,5 @@ export async function requireCompany(): Promise<{ company: CurrentCompany; userI
     .single();
   if (error || !company) redirect("/onboarding");
 
-  return { company: company as CurrentCompany, userId: auth.user.id };
+  return { company: company as CurrentCompany, userId: auth.user.id, role: membership.role };
 }

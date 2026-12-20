@@ -62,7 +62,9 @@ async function syncSubscription(sub: Stripe.Subscription, companyIdHint: string 
   if (plan) patch.plan = plan;
   if (periodStart) patch.current_period_start = new Date(periodStart * 1000).toISOString();
 
-  const q = db.from("companies").update(patch);
-  const { error } = companyId ? await q.eq("id", companyId) : await q.eq("stripe_customer_id", customerId);
-  if (error) console.error("Failed to sync subscription", sub.id, error);
+  if (companyIdHint && sub.metadata?.company_id && sub.metadata.company_id !== companyIdHint)
+    throw Error("Subscription shop mismatch");
+  const q = db.from("companies").update(patch).eq("stripe_customer_id", customerId);
+  const { error } = await (companyId ? q.eq("id", companyId) : q).select("id").single();
+  if (error) throw Error("Subscription sync incomplete");
 }
