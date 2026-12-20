@@ -63,10 +63,15 @@ createdb restored
 pg_restore --exit-on-error --single-transaction --dbname=restored "$tmp/fixture.dump"
 export PGDATABASE=restored
 test "$(psql -XAt -v ON_ERROR_STOP=1 -c "select count(*) from public.calls c join public.jobs j on c.job_id=j.id and c.company_id=j.company_id where c.vapi_call_id='fixture' and j.summary='Restore fixture'")" = 1
-psql -X -v ON_ERROR_STOP=1 -f tests/call-review.sql
-psql -X -v ON_ERROR_STOP=1 -f tests/account-access.sql
-psql -X -v ON_ERROR_STOP=1 -f tests/meter.sql
-psql -X -v ON_ERROR_STOP=1 -c 'begin' -f tests/outbox.sql -c 'rollback'
+verify_restored_database() {
+  local database=$1 suite
+  for suite in booking-windows call-review account-access meter; do
+    psql -X -d "$database" -v ON_ERROR_STOP=1 -f "tests/$suite.sql"
+  done
+  psql -X -d "$database" -v ON_ERROR_STOP=1 -c 'begin' -f tests/outbox.sql -c 'rollback'
+  echo "Booking windows, access, call review, metering and outbox passed on $database."
+}
+verify_restored_database restored
 echo 'Synthetic restore, call isolation and emergency outbox checks passed.'
 
 # Test the exact public-schema export with a short-lived local age key.
@@ -93,8 +98,5 @@ pg_restore --list "$tmp/app.dump" > "$tmp/toc"
 sed -i '/ SCHEMA - public /d' "$tmp/toc"
 pg_restore --use-list="$tmp/toc" --exit-on-error --single-transaction --dbname=appcheck "$tmp/app.dump"
 test "$(psql -XAt -d appcheck -v ON_ERROR_STOP=1 -c "select count(*) from public.calls c join public.jobs j on c.job_id=j.id and j.company_id=c.company_id where c.vapi_call_id='fixture'")" = 1
-psql -X -d appcheck -v ON_ERROR_STOP=1 -f tests/call-review.sql
-psql -X -d appcheck -v ON_ERROR_STOP=1 -f tests/account-access.sql
-psql -X -d appcheck -v ON_ERROR_STOP=1 -f tests/meter.sql
-psql -X -d appcheck -v ON_ERROR_STOP=1 -c 'begin' -f tests/outbox.sql -c 'rollback'
+verify_restored_database appcheck
 echo 'Encrypted application archive restored and truncated file rejected.'
