@@ -1,41 +1,78 @@
--- Durable retry queue for crew/owner job-card alerts.
-create table if not exists notification_outbox (
+-- Opt in per insert so installing this before the app cannot double-send legacy jobs.
+alter table public.jobs add column queue_alerts boolean not null default false;
+create table public.notification_outbox (
  id uuid primary key default gen_random_uuid(),
- company_id uuid not null references companies(id) on delete cascade,
- job_id uuid not null references jobs(id) on delete cascade,
- kind text not null check (kind in ('dispatch','owner')),
- to_number text,
- body text not null,
- status text not null default 'pending' check (status in ('pending','sending','accepted','exhausted')),
- attempts integer not null default 0,
+ company_id uuid not null references public.companies on delete cascade,
+ job_id uuid not null references public.jobs on delete cascade,
+ kind text not null check(kind in ('dispatch','owner','escalation')),
+ emergency boolean not null,
+ status text not null default 'pending' check(status in
+   ('pending','sending','accepted','delivered','unknown','exhausted','emailed','skipped')),
+ attempts int not null default 0 check(attempts between 0 and 5),
+ sid text unique,
+ lease uuid,
  next_attempt_at timestamptz not null default now(),
- claimed_at timestamptz,
- last_error text,
  created_at timestamptz not null default now(),
+ last_error text,
  unique(job_id,kind)
 );
-create index if not exists notification_outbox_due on notification_outbox(next_attempt_at) where status='pending';
-alter table notification_outbox enable row level security;
-create policy "members read notification outbox" on notification_outbox for select to authenticated using (is_member(company_id));
--- Atomic lease prevents concurrent cron workers sending the same alert.
-create or replace function public.claim_notification_outbox(p_limit integer default 25)
-returns setof notification_outbox language plpgsql security definer set search_path = public
-as $$
+alter table public.notification_outbox enable row level security;
+revoke all on public.notification_outbox from public,anon,authenticated;
+grant select,insert,update on public.notification_outbox to service_role;
+grant select(company_id,job_id,kind,status,emergency,next_attempt_at,created_at) on public.notification_outbox to authenticated;
+create policy member_status on public.notification_outbox for select to authenticated using(public.is_member(company_id));
+create index notification_due on public.notification_outbox(next_attempt_at)
+ where status in ('pending','sending','accepted');
+
+create function public.enqueue_job_alerts() returns trigger language plpgsql security invoker
+set search_path='' as $$
 begin
- if auth.role() <> 'service_role' then raise exception 'not authorized'; end if;
- return query
- with due as (
-  select id from notification_outbox
-  where (status='pending' and next_attempt_at <= now())
-     or (status='sending' and claimed_at < now() - interval '5 minutes')
-  order by next_attempt_at, created_at
-  limit least(greatest(p_limit,1),100)
-  for update skip locked
- )
- update notification_outbox o
- set status='sending', claimed_at=now(), attempts=o.attempts+1
- from due where o.id=due.id
- returning o.*;
+ if new.queue_alerts and current_user='service_role' then
+  insert into public.notification_outbox(company_id,job_id,kind,emergency)
+  select c.id,new.id,k,new.urgency='emergency' from public.companies c
+  cross join (values ('dispatch'),('owner')) as kinds(k)
+  where c.id=new.company_id and not c.is_demo and (k='dispatch' or nullif(trim(c.owner_phone),'') is not null);
+ end if;
+ return new;
 end $$;
-revoke all on function public.claim_notification_outbox(integer) from public, anon, authenticated;
-grant execute on function public.claim_notification_outbox(integer) to service_role;
+create trigger enqueue_alerts after insert on public.jobs for each row execute function public.enqueue_job_alerts();
+
+-- A single independent email per emergency, even when both SMS routes fail.
+create function public.escalate_job_alert() returns trigger language plpgsql security invoker
+set search_path='' as $$
+begin
+ if new.emergency and new.kind='dispatch' and
+   (new.status in ('exhausted','unknown') or (new.status='pending' and new.attempts>0)
+     or (new.status='accepted' and now() >= new.created_at + interval '2 minutes')) then
+  insert into public.notification_outbox(company_id,job_id,kind,emergency)
+  values(new.company_id,new.job_id,'escalation',true) on conflict(job_id,kind) do nothing;
+ end if;
+ return new;
+end $$;
+create trigger escalate_alert after update on public.notification_outbox for each row execute function public.escalate_job_alert();
+
+create function public.claim_notification_outbox(p_limit integer, p_company uuid default null, p_job uuid default null)
+returns setof public.notification_outbox language plpgsql security invoker set search_path='' as $$
+begin
+ -- An interrupted submission may already have reached Twilio. Never blindly resubmit.
+ update public.notification_outbox set status='unknown',last_error='interrupted',lease=null
+ where status='sending' and next_attempt_at<=now() and sid is null and kind<>'escalation'
+ and (p_company is null or company_id=p_company) and (p_job is null or job_id=p_job);
+ update public.notification_outbox set status='exhausted',last_error='email_timeout',lease=null
+ where status='sending' and next_attempt_at<=now() and kind='escalation' and attempts>=5
+ and (p_company is null or company_id=p_company) and (p_job is null or job_id=p_job);
+ return query with due as (
+ select id from public.notification_outbox
+ where status in ('pending','accepted','sending') and next_attempt_at<=now()
+ and (sid is not null or attempts<5)
+ and (p_company is null or company_id=p_company) and (p_job is null or job_id=p_job)
+ order by emergency desc,(kind='escalation') desc,next_attempt_at
+ limit greatest(1,least(25,p_limit)) for update skip locked
+ )
+ update public.notification_outbox o set status='sending',lease=gen_random_uuid(),
+ attempts=o.attempts+case when o.sid is null then 1 else 0 end,
+ next_attempt_at=now()+interval '90 seconds'
+ from due where o.id=due.id returning o.*;
+end $$;
+revoke execute on function public.enqueue_job_alerts(),public.escalate_job_alert(),public.claim_notification_outbox(integer,uuid,uuid) from public,anon,authenticated;
+grant execute on function public.claim_notification_outbox(integer,uuid,uuid) to service_role;

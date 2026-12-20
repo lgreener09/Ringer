@@ -1,38 +1,90 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
+const { stripTypeScriptTypes } = require("node:module");
 const fs = require("node:fs");
-const path = require("node:path");
-const root = path.join(__dirname, "..");
-const read = (p) => fs.readFileSync(path.join(root, p), "utf8");
 
-test("dispatch is queued before immediate send attempt", () => {
-  const jobs = read("src/lib/jobs.ts");
-  assert.match(jobs, /await queueDispatch\(company\.id, card, "dispatch", destination\)/);
-  assert.ok(jobs.indexOf('await queueDispatch(company.id, card, "dispatch"') < jobs.indexOf("await processNotificationOutbox(25)"));
+function load(path, deps, name) {
+  const src = stripTypeScriptTypes(fs.readFileSync(path, "utf8"))
+    .replace(/^import .*$/gm, "").replace(/export /g, "");
+  return Function(...Object.keys(deps), src+"\nreturn "+name)(...Object.values(deps));
+}
+
+function fixture(options = {}) {
+  const writes = [], calls = [], mail = [], claims = [];
+  const item = { id:"row", company_id:"shop", job_id:"job", lease:"token", emergency:true,
+    kind:"dispatch", sid:null, attempts:1, created_at:new Date().toISOString(), ...options.item };
+  const db = {
+    async rpc(name,args) {
+      claims.push(args);
+      return {data:claims.length===1?[item]:[]};
+    },
+    from(table) {
+      const filters = {};
+      return {
+        eq(k,v){filters[k]=v;return this}, select(){return this},
+        update(v){writes.push(v);return this},
+        async single(){
+          if(table==="notification_outbox"){
+            assert.deepEqual(filters,{company_id:"shop",id:"row",lease:"token",status:"sending"});
+            return {data:options.lost?null:{id:"row"}};
+          }
+          if(table==="companies") return {data:{oncall_phone:"primary",owner_phone:"owner",is_demo:options.demo}};
+          assert.deepEqual(filters,{company_id:"shop",id:"job"});
+          return {data:{urgency:"emergency",status:"new",...options.job}};
+        }
+      };
+    }
+  };
+  const run = load("src/lib/notification-outbox.ts",{
+    supabaseAdmin:()=>db, getPlan:()=>({features:{}}), getJobType:()=>({label:"Leak"}),
+    getTradePack:()=>({}), jobCardText:()=>"fixture", smsConfigured:()=>true,
+    trackedSms:async (...args)=>{calls.push(args);if(options.err)throw options.err;
+      return {sid:"SM1",status:options.status||"queued",errorCode:options.code}},
+    escalateEmergency:async id=>{mail.push(id);if(options.err)throw options.err},
+    console:{error(){}}
+  },"processNotificationOutbox");
+  return {run:()=>run(2,"shop","job"),writes,calls,mail,claims};
+}
+
+test("immediate work is job scoped and queued SMS retains its SID",async()=>{
+  const f=fixture();await f.run();
+  assert.deepEqual(f.claims,[{p_company:"shop",p_job:"job",p_limit:2}]);
+  assert.equal(f.calls[0][0],"primary");
+  assert.equal(f.writes[0].status,"accepted");
+  assert.equal(f.writes[0].sid,"SM1");
 });
-test("demo calls never dispatch", () => {
-  const jobs = read("src/lib/jobs.ts");
-  assert.ok(jobs.indexOf("if (company.is_demo) return result") < jobs.indexOf("await queueDispatch"));
+for(const [status,expected] of [["sent","accepted"],["delivered","delivered"],["undelivered","exhausted"],["failed","exhausted"]]){
+  test("poll "+status+" without another submission",async()=>{
+    const f=fixture({item:{sid:"SM1"},status});await f.run();
+    assert.deepEqual(f.calls,[["","","SM1"]]);assert.equal(f.writes[0].status,expected);
+  });
+}
+for(const [name,options,status] of [
+  ["ambiguous timeout",{err:Error()},"unknown"],
+  ["API throttled",{err:{status:429}},"pending"],
+  ["temporary rejection",{status:"failed",code:30003},"pending"],
+  ["attempt cap",{item:{attempts:5},err:{status:429}},"exhausted"],
+  ["poll timeout",{item:{sid:"SM1"},err:Error()},"accepted"],
+  ["long overdue",{item:{sid:"SM1",created_at:"2000-01-01"}},"unknown"],
+]){
+  test(name,async()=>{const f=fixture(options);await f.run();assert.equal(f.writes[0].status,status)});
+}
+for(const options of [{demo:true},{job:{status:"cancelled"}},{job:{customer:{company_id:"other"}}},{job:{worker:{company_id:"other"}}}]){
+  test("suppress "+JSON.stringify(options),async()=>{
+    const f=fixture(options);await f.run();assert.equal(f.calls.length,0);
+  });
+}
+test("independent email escalation with retry on SMTP failure",async()=>{
+  for(const err of [null, Error()]){
+    const f=fixture({item:{kind:"escalation"},err});await f.run();
+    assert.deepEqual(f.mail,["job"]);assert.equal(f.calls.length,0);
+    assert.equal(f.writes[0].status,err?"pending":"emailed");
+  }
 });
-test("retry queue has bounded attempts and explicit exhaustion", () => {
-  const outbox = read("src/lib/notification-outbox.ts");
-  assert.match(outbox, /item\.attempts >= 5/);
-  assert.match(outbox, /"exhausted"/);
-  assert.match(outbox, /"pending"/);
-  assert.match(outbox, /"accepted"/);
-});
-test("cron endpoint requires authorization", () => {
-  const cron = read("src/app/api/cron/notification-retries/route.ts");
-  assert.match(cron, /cronAuthorized\(req\)/);
-  assert.match(cron, /status: 401/);
-});
-test("database claim is service-role only and uses skip locked", () => {
-  const sql = read("supabase/migrations/0006_notification_outbox.sql");
-  assert.match(sql, /auth\.role\(\) <> 'service_role'/);
-  assert.match(sql, /for update skip locked/i);
-  assert.match(sql, /revoke all on function public\.claim_notification_outbox/i);
-});
-test("SMS acceptance is not presented as proof of delivery", () => {
-  const outbox = read("src/lib/notification-outbox.ts");
-  assert.match(outbox, /not a handset delivery confirmation/);
+test("lost lease cannot report success",async()=>assert.rejects(fixture({lost:true}).run()));
+test("unauthorized cron does no work",async()=>{
+  const get=load("src/app/api/cron/notification-retries/route.ts",{
+    cronAuthorized:()=>false,NextResponse:{json:(_,r)=>r},
+  },"GET");
+  assert.equal((await get({})).status,401);
 });

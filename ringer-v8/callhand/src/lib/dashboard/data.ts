@@ -303,3 +303,15 @@ export async function getOverview(ctx: Ctx): Promise<Overview> {
 export function blockInPreview(ctx: Ctx, back: string): void {
   if (ctx.preview) redirect(`${back}${back.includes("?") ? "&" : "?"}demo=1`);
 }
+
+export async function emergencyDeliveryChecks(ctx: Ctx): Promise<string[] | null> {
+  if (ctx.preview || ctx.company.is_demo) return [];
+  const db = await supabaseServer();
+  const { data, error } = await db.from("notification_outbox")
+    .select("job_id,jobs!inner(status,company_id)")
+    .eq("company_id", ctx.company.id).eq("jobs.company_id", ctx.company.id)
+    .in("jobs.status", ["new", "scheduled"]).eq("emergency", true).eq("kind", "dispatch")
+    .in("status", ["unknown", "exhausted", "pending", "sending", "accepted"])
+    .order("created_at").limit(20);
+  return error ? null : (data ?? []).map(row => row.job_id);
+}
