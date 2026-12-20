@@ -51,9 +51,17 @@ export async function findOpenSlots(
   // Never advertise availability when the booking database cannot be read.
   // Failing open here can double-book a customer.
   if (error) throw error;
-  const busy = (jobs ?? [])
-    .filter((j) => (!opts.excludeJobId || j.id !== opts.excludeJobId) && j.scheduled_start && j.scheduled_end)
-    .map((j) => [new Date(j.scheduled_start as string), new Date(j.scheduled_end as string)] as const);
+  if (!Array.isArray(jobs)) throw new Error("Missing booking calendar");
+  const busy = jobs
+    .filter((j) => !opts.excludeJobId || j.id !== opts.excludeJobId)
+    .map((j) => {
+      const start = new Date(j.scheduled_start);
+      const end = new Date(j.scheduled_end);
+      if (!j.scheduled_start || !j.scheduled_end || !(start < end)) {
+        throw new Error("Invalid busy interval");
+      }
+      return [start, end] as const;
+    });
 
   const slots: Slot[] = [];
   const earliest = addMinutes(now, 60); // at least an hour's notice
@@ -77,6 +85,14 @@ export async function findOpenSlots(
       if (opts.after && +start <= Date.parse(opts.after)) continue;
       if (opts.before && +start >= Date.parse(opts.before)) continue;
       if (busy.some(([bs, be]) => start < be && end > bs)) continue;
+      // A nonexistent opening time can be normalized backwards in spring.
+      // Check actual wall time before offering a visit to the caller.
+      const wall = formatInTimeZone(start, tz, "yyyy-MM-dd HH:mm");
+      if (wall < dateStr + " " + hours[0] ||
+          formatInTimeZone(end, tz, "yyyy-MM-dd HH:mm") > dateStr + " " + hours[1]) continue;
+      // Neither occurrence of a repeated hour is unambiguous when spoken.
+      if (formatInTimeZone(addMinutes(start, -60), tz, "yyyy-MM-dd HH:mm") === wall ||
+          formatInTimeZone(addMinutes(start, 60), tz, "yyyy-MM-dd HH:mm") === wall) continue;
       slots.push({
         start: start.toISOString(),
         end: end.toISOString(),
