@@ -21,8 +21,8 @@ export function isPreview(): boolean {
 
 export async function getCtx(): Promise<Ctx> {
   if (isPreview()) return { company: PREVIEW_COMPANY, preview: true };
-  const { company } = await requireCompany();
-  return { company: company as Company, preview: false };
+  const { company, role } = await requireCompany();
+  return { company: company as Company, role, preview: false };
 }
 
 const JOB_SELECT =

@@ -463,3 +463,14 @@ export async function acceptTerms() {
   revalidatePath("/dashboard", "layout");
   redirect("/dashboard?saved=1");
 }
+
+export async function reviewCall(fd: FormData) {
+  const ctx = await getCtx();
+  blockInPreview(ctx, "/dashboard/calls");
+  const db = await supabaseServer();
+  const { error } = await db.from("call_watch").update({ reviewed: true })
+    .eq("company_id", ctx.company.id).eq("id", String(fd.get("id"))).select("id").single();
+  if (error) redirect("/dashboard/calls?review=failed");
+  revalidatePath("/dashboard/calls");
+  revalidatePath("/dashboard");
+}

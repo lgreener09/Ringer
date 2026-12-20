@@ -1,3 +1,4 @@
+import { CallReview } from "../call-review";
 import { getCtx, listCalls } from "@/lib/dashboard/data";
 import { CallItem, Empty, PageHead, Tabs } from "../ui";
 
@@ -7,7 +8,7 @@ const TABS = [
   { id: "messages", label: "Messages only" },
 ] as const;
 
-export default async function Calls({ searchParams }: { searchParams: Promise<{ tab?: string }> }) {
+export default async function Calls({ searchParams }: { searchParams: Promise<{ tab?: string; review?: string }> }) {
   const sp = await searchParams;
   const tab = TABS.find((t) => t.id === sp.tab)?.id ?? "all";
   const ctx = await getCtx();
@@ -15,7 +16,9 @@ export default async function Calls({ searchParams }: { searchParams: Promise<{ 
 
   return (
     <div>
-      <PageHead title="Calls" sub="Every call your Ringer line answered, with a summary. Tap one to see the job, transcript and recording." />
+      <PageHead title="Calls" sub="Review flagged calls and open linked jobs for details." />
+      {sp.review === "failed" && <div role="alert" className="alert-box err">Could not mark the call reviewed. Try again.</div>}
+      {!ctx.preview && <CallReview company={ctx.company.id} timezone={ctx.company.timezone}/>}
       <Tabs items={TABS.map((t) => ({ href: `/dashboard/calls?tab=${t.id}`, label: t.label, active: t.id === tab }))} />
       <div className="list">
         {calls.length ? (

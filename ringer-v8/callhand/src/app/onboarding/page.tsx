@@ -1,3 +1,5 @@
+import { randomUUID } from "node:crypto";
+import { phoneKey } from "@/lib/voice/identity";
 import { redirect } from "next/navigation";
 import { supabaseServer } from "@/lib/supabase/server";
 import { listTradePacks } from "@/lib/trade-packs";
@@ -15,14 +17,18 @@ async function createCompany(formData: FormData) {
   "use server";
   const name = String(formData.get("name") ?? "").trim();
   const trade = String(formData.get("trade") ?? "plumbing");
-  const phone = String(formData.get("phone") ?? "").trim();
+  const phone = phoneKey(String(formData.get("phone") ?? "").trim());
+  const token = String(formData.get("request") ?? "");
+  if (!/^[a-f0-9]{32}$/.test(token)) redirect("/onboarding?error=Reload the setup form");
+  if (!/^\+1[2-9]\d{2}[2-9]\d{6}$/.test(phone)) redirect("/onboarding?error=Enter a valid 10-digit mobile number");
+  if (name.length > 100 || !listTradePacks().some(p => p.id === trade)) redirect("/onboarding?error=Check the business name and trade");
   if (!name || !phone) redirect("/onboarding?error=Name and phone are required");
   if (formData.get("terms") !== "on") redirect("/onboarding?error=Please accept the terms of service to continue");
 
   const supabase = await supabaseServer();
   const base = slugify(name) || "shop";
   // Add a short suffix so two "ABC Plumbing" shops don't collide.
-  const slug = `${base}-${Math.random().toString(36).slice(2, 6)}`;
+  const slug = `${base}-${token.slice(0, 16)}`;
   const { error } = await supabase.rpc("create_company", {
     p_name: name,
     p_slug: slug,
@@ -30,7 +36,11 @@ async function createCompany(formData: FormData) {
     p_owner_phone: phone,
     p_terms_version: TERMS_VERSION,
   });
-  if (error) redirect(`/onboarding?error=${encodeURIComponent(error.message)}`);
+  if (error?.code === "23505") {
+    const { data } = await supabase.from("companies").select("id").eq("slug",slug).maybeSingle();
+    if (data) redirect("/dashboard/settings?welcome=1");
+  }
+  if (error) redirect("/onboarding?error=Setup failed. Please try again");
   redirect("/dashboard/settings?welcome=1");
 }
 
@@ -40,10 +50,11 @@ export default async function Onboarding({ searchParams }: { searchParams: Promi
   return (
     <main className="wrap" style={{ maxWidth: 520, paddingTop: 60 }}>
       <form action={createCompany} className="card stack">
+        <input type="hidden" name="request" value={randomUUID().replaceAll("-", "")}/>
         <h1>Set up your shop</h1>
         <div>
           <label htmlFor="name">Business name</label>
-          <input id="name" name="name" required placeholder="e.g. Peel Region Plumbing" />
+          <input id="name" name="name" maxLength={100} required placeholder="e.g. Peel Region Plumbing" />
         </div>
         <div>
           <label htmlFor="trade">Trade</label>
@@ -54,8 +65,8 @@ export default async function Onboarding({ searchParams }: { searchParams: Promi
           </select>
         </div>
         <div>
-          <label htmlFor="phone">Your mobile (for job texts)</label>
-          <input id="phone" name="phone" required placeholder="+14165551234" />
+          <label htmlFor="phone">Your Canadian mobile</label>
+          <input id="phone" name="phone" type="tel" autoComplete="tel" required placeholder="416 555 0123" />
         </div>
         <label style={{ display: "flex", gap: 10, alignItems: "flex-start", fontWeight: 500 }}>
           <input type="checkbox" name="terms" required style={{ marginTop: 3 }} />
