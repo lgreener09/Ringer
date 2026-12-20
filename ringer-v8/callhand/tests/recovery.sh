@@ -45,5 +45,6 @@ export PGDATABASE=restored
 test "$(psql -XAt -v ON_ERROR_STOP=1 -c "select count(*) from public.calls c join public.jobs j on c.job_id=j.id and c.company_id=j.company_id where c.vapi_call_id='fixture' and j.summary='Restore fixture'")" = 1
 psql -X -v ON_ERROR_STOP=1 -f tests/call-review.sql
 psql -X -v ON_ERROR_STOP=1 -f tests/account-access.sql
+psql -X -v ON_ERROR_STOP=1 -f tests/meter.sql
 psql -X -v ON_ERROR_STOP=1 -c 'begin' -f tests/outbox.sql -c 'rollback'
 echo 'Synthetic restore, call isolation and emergency outbox checks passed.'

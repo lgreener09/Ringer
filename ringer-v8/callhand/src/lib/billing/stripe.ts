@@ -31,17 +31,17 @@ export function planFromPriceId(priceId: string): PlanId | null {
  * Report overage minutes to the Stripe Billing meter. The meter's event name must
  * match STRIPE_METER_EVENT_NAME and aggregate by "sum" of payload.value.
  */
-export async function reportOverageMinutes(customerId: string, minutes: number): Promise<boolean> {
+export async function reportOverageMinutes(customerId: string, minutes: number, identifier: string, timestamp: number): Promise<boolean> {
   const eventName = process.env.STRIPE_METER_EVENT_NAME;
   if (!eventName || !process.env.STRIPE_SECRET_KEY) return false;
   try {
     await stripe().billing.meterEvents.create({
-      event_name: eventName,
+      event_name: eventName, identifier, timestamp,
       payload: { stripe_customer_id: customerId, value: String(minutes) },
-    });
+    }, { idempotencyKey: identifier });
     return true;
   } catch (err) {
-    console.error("Stripe meter event failed", err);
+    console.error("Stripe meter event failed", (err as { code?: string })?.code);
     return false;
   }
 }
