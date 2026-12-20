@@ -1,49 +1,68 @@
 name: Encrypted Supabase backup (manual)
-
-# Intentionally manual until the destination, encryption key, and restore test are configured.
 on:
   workflow_dispatch:
-
+    inputs:
+      upload:
+        description: Export the database and upload encrypted backup (unchecked tests AWS identity only)
+        type: boolean
+        default: false
 permissions:
-  contents: read
-
+  id-token: write
 jobs:
   backup:
-    runs-on: ubuntu-latest
+    if: github.repository == 'lgreener09/Ringer' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
     timeout-minutes: 25
+    env:
+      AWS_REGION: ca-central-1
+      ROLE_ARN: ${{ vars.RINGER_BACKUP_ROLE_ARN }}
     steps:
-      - name: Check required secrets
-        env:
-          DB_URL: ${{ secrets.RINGER_BACKUP_DATABASE_URL }}
-          AGE_RECIPIENT: ${{ secrets.RINGER_BACKUP_AGE_RECIPIENT }}
-          AWS_ACCESS_KEY_ID: ${{ secrets.RINGER_BACKUP_AWS_ACCESS_KEY_ID }}
-          AWS_SECRET_ACCESS_KEY: ${{ secrets.RINGER_BACKUP_AWS_SECRET_ACCESS_KEY }}
-          AWS_REGION: ${{ secrets.RINGER_BACKUP_AWS_REGION }}
-          S3_BUCKET: ${{ secrets.RINGER_BACKUP_S3_BUCKET }}
+      - name: Validate role
+        shell: bash
         run: |
           set -euo pipefail
-          for name in DB_URL AGE_RECIPIENT AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY AWS_REGION S3_BUCKET; do
-            if [ -z "${!name:-}" ]; then echo "Missing backup configuration: $name" >&2; exit 1; fi
-          done
-      - name: Install backup tools
+          [[ "$ROLE_ARN" =~ ^arn:aws:iam::[0-9]{12}:role/RingerBackupUpload$ ]]
+      - name: Prepare PostgreSQL 17 and age
+        if: inputs.upload
         run: |
+          set -euo pipefail
           sudo apt-get update -qq
-          sudo apt-get install -y -qq postgresql-client age awscli
-      - name: Encrypted backup to private S3 storage
+          sudo apt-get install -y -qq age postgresql-client-17
+          /usr/lib/postgresql/17/bin/pg_dump --version
+      - name: Authenticate with AWS via GitHub OIDC
+        uses: aws-actions/configure-aws-credentials@e3dd6a429d7300a6a4c196c26e071d42e0343502
+        with:
+          aws-region: ca-central-1
+          role-to-assume: ${{ env.ROLE_ARN }}
+          role-session-name: ringer-${{ github.run_id }}
+          mask-aws-account-id: true
+      - name: Confirm assumed role
+        run: |
+          set -euo pipefail
+          account=$(cut -d: -f5 <<< "$ROLE_ARN")
+          arn=$(aws sts get-caller-identity --query Arn --output text)
+          [[ "$arn" == "arn:aws:sts::${account}:assumed-role/RingerBackupUpload/ringer-${GITHUB_RUN_ID}" ]]
+          echo "AWS role verified. This check does not test S3 access."
+      - name: Stream database into encrypted archive and upload once
+        if: inputs.upload
         env:
-          DB_URL: ${{ secrets.RINGER_BACKUP_DATABASE_URL }}
+          PGDATABASE: ${{ secrets.RINGER_BACKUP_DATABASE_URL }}
           AGE_RECIPIENT: ${{ secrets.RINGER_BACKUP_AGE_RECIPIENT }}
-          AWS_ACCESS_KEY_ID: ${{ secrets.RINGER_BACKUP_AWS_ACCESS_KEY_ID }}
-          AWS_SECRET_ACCESS_KEY: ${{ secrets.RINGER_BACKUP_AWS_SECRET_ACCESS_KEY }}
-          AWS_DEFAULT_REGION: ${{ secrets.RINGER_BACKUP_AWS_REGION }}
-          S3_BUCKET: ${{ secrets.RINGER_BACKUP_S3_BUCKET }}
+          BUCKET: ${{ vars.RINGER_BACKUP_S3_BUCKET }}
         run: |
           set -euo pipefail
           umask 077
-          stamp="$(date -u +%Y%m%dT%H%M%SZ)"
-          file="ringer-${stamp}.dump.age"
-          pg_dump --dbname="$DB_URL" --format=custom --no-owner --no-acl | age -r "$AGE_RECIPIENT" -o "$file"
+          [[ "$PGDATABASE" =~ ^postgres(ql)?:// && "$PGDATABASE" == *sslmode=verify-full && "$AGE_RECIPIENT" =~ ^age1[a-z0-9]{58}$ && -n "$BUCKET" ]]
+          export PGSSLROOTCERT=system PGCONNECT_TIMEOUT=20
+          dir=$(mktemp -d)
+          trap 'rm -rf -- "$dir"' EXIT
+          file="$dir/backup.age"
+          key="ringer/$(date -u +%Y%m%dT%H%M%SZ)-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT.dump.age"
+          /usr/lib/postgresql/17/bin/pg_dump --dbname="$PGDATABASE" --no-password --format=custom 2>"$dir/dump.log" |
+            age -r "$AGE_RECIPIENT" -o "$file" || { echo "Export or encryption failed. Check URL, TLS, grants and recipient."; exit 1; }
           test -s "$file"
-          aws s3 cp "$file" "s3://$S3_BUCKET/ringer/$file" --only-show-errors
-          rm -f "$file"
-          echo "Encrypted backup uploaded successfully. Restore verification remains required."
+          unset PGDATABASE
+          aws s3api put-object --bucket "$BUCKET" --key "$key" --body "$file" \
+            --expected-bucket-owner "$(cut -d: -f5 <<< "$ROLE_ARN")" \
+            --if-none-match '*' --checksum-algorithm SHA256 --no-cli-pager >/dev/null
+          echo "Encrypted upload complete. Verify recovery separately."
