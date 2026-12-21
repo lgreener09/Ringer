@@ -144,6 +144,11 @@ export async function manageVisit(company: CompanyRow, args: Args, caller: strin
   }
   const action = args.action;
   if (action !== "move" && action !== "cancel") return denied;
+  const last = [...messages].reverse().find(m => ["user", "bot", "assistant"].includes(m.role ?? ""));
+  const spoken = last?.role === "user" ? normalizedName(last.message ?? last.content) : "";
+  if (String(args.commit) === "true" && /^(?:no|nope|no thanks|never mind|nevermind|keep (?:my|the) (?:original )?(?:appointment|booking)|no,? keep (?:my|the) (?:original )?(?:appointment|booking))[.!]*$/.test(spoken)) {
+    return 'No change. Say only "Your original appointment is unchanged."';
+  }
   let target = "";
   if (action === "move") {
     const time = Date.parse(args.slot);
@@ -168,9 +173,9 @@ export async function manageVisit(company: CompanyRow, args: Args, caller: strin
     if (String(args.commit) !== "true")
       return `No change yet. To cancel the appointment for ${current}, please say "${action} ${challenge(minute).split("").join(" ")}". Wait for a new reply.`;
     // Fail closed when Vapi does not provide caller speech. Never trust a model-supplied yes.
-    const last = [...messages].reverse().find(m => ["user", "bot", "assistant"].includes(m.role ?? ""));
     if (last?.role !== "user") return "No change. Wait for explicit spoken confirmation.";
-    const reply = normalizedName(last?.message ?? last?.content).replace(/[ .,!?-]/g, "");
+    if (spoken.includes("?")) return "No change. Clarify whether the caller wants to cancel.";
+    const reply = spoken.replace(/[ .,!-]/g, "");
     if (![minute, minute - 1].some(bucket => reply === action + challenge(bucket)))
       return "No change. Ask for a fresh confirmation before trying again.";
   }

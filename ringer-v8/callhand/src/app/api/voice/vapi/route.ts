@@ -234,16 +234,38 @@ async function runTool(company: CompanyRow, name: string, args: Record<string, s
       : day === "next_week" ? monday : days.findIndex(d => d.key === day);
     if (firstDay < 0) return `${context} Ask for a date within this calendar. No availability checked.`;
     const lastDay = day === "next_week" ? monday + 6 : day ? firstDay : 5;
+    const requested = args.local_time;
+    if (requested != null && (typeof requested !== "string" || !/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(requested) ||
+        !day || day === "next_week")) {
+      return "Clarify the specific day and local time with the caller. No availability checked.";
+    }
+    if (requested && args.period && args.period !== (requested < "12:00" ? "morning" : "afternoon")) {
+      return "Clarify AM or PM before checking availability. No time is booked.";
+    }
     const slots = await findOpenSlots(company, jobType.duration_minutes, {
       now, firstDay, days: lastDay, period: args.period,
+      ...(requested ? { onePerDay: false, max: 26 } : {}),
     });
     if (!slots.length) return "No openings in the requested window. Ask if another time would work. Do not promise a callback.";
-    const offers = slots.map(s => {
+    let prefix = "";
+    let selected = slots;
+    if (requested) {
+      const minutes = (clock: string) => Number(clock.slice(0, 2)) * 60 + Number(clock.slice(3));
+      const target = minutes(requested);
+      const ranked = slots.map(slot => ({
+        slot, distance: Math.abs(minutes(formatInTimeZone(new Date(slot.start), company.timezone, "HH:mm")) - target),
+      })).sort((a, b) => a.distance - b.distance);
+      const exact = ranked[0].distance === 0;
+      selected = ranked.slice(0, exact ? 1 : 2).map(r => r.slot);
+      prefix = exact ? "Requested opening found. Ask for confirmation. "
+        : "Requested time unavailable. Offer the nearest alternative first and wait for acceptance. ";
+    }
+    const offers = selected.map(s => {
       const date = formatInTimeZone(new Date(s.start), company.timezone, "yyyy-MM-dd");
       const relative = date === days[0].key ? "today, " : date === days[1].key ? "tomorrow, " : "";
       return `${relative}${s.label} = ${s.start}`;
     });
-    return `Open times (say the local label, keep the ISO for booking): ${offers.join("; ")}`;
+    return `${prefix}Open times (say the local label, keep the ISO for booking): ${offers.join("; ")}`;
   }
 
   if (name === "book_job") {

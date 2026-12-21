@@ -172,3 +172,65 @@ test("earlier options search beyond later slots, and exact later opening can be 
   assert.doesNotMatch(result,/1 PM/);
   assert.match(await call({action:"move",slot:later3}),/Monday, December 21, at 3 PM/);
 });
+
+test("a refusal ends a proposed change without another date or confirmation prompt", async()=>{
+  for (const action of ["move","cancel"]) {
+    const {call,job}=fixture();
+    for (const speech of ["No, keep my original appointment.", "No thanks!", "Never mind"]) {
+      const answer=await call({action,slot,commit:true},speech);
+      assert.match(answer,/original appointment is unchanged/);
+      assert.doesNotMatch(answer,/December|confirmation|\?/);
+    }
+    assert.equal(job.status,"scheduled");
+    assert.equal(job.scheduled_start,"2026-12-17T19:00:00.000Z");
+  }
+});
+test("a cancellation phrase repeated as a question leaves the visit alone",async()=>{
+  const {call,job}=fixture();
+  const phrase=(await call({action:"cancel"})).split('"')[1];
+  assert.match(await call({action:"cancel",commit:true},phrase+"?"),/No change/);
+  assert.equal(job.status,"scheduled");
+});
+
+function availability() {
+  const searches=[];
+  const source=stripTypeScriptTypes(fs.readFileSync("src/app/api/voice/vapi/route.ts","utf8"))
+    .replace(/^import .*$/gm,"").replace(/export /g,"");
+  const deps={
+    getTradePack:()=>({}),getJobType:()=>({duration_minutes:60}),
+    shopCalendar:()=>({days:[{key:"2026-12-20"},{key:"2026-12-21"}],monday:1}),
+    formatInTimeZone:require("date-fns-tz").formatInTimeZone,
+    findOpenSlots:async(c,d,opts)=>{
+      searches.push(opts);
+      return [8,9,10,11,13,14].slice(0,opts.onePerDay===false?opts.max:1).map(h=>({
+        start:"2026-12-21T"+(h+5)+":00:00.000Z", label:h+" local"
+      }));
+    }
+  };
+  const run=Function(...Object.keys(deps),source+"\nreturn runTool")(...Object.values(deps));
+  return {searches,ask:(local_time,day="tomorrow",period)=>run(shop,"check_availability",{day,local_time,period},{})};
+}
+test("new caller corrections select the exact Toronto time instead of the first opening",async()=>{
+  const {ask,searches}=availability();
+  assert.match(await ask("10:00"),/10 local/);
+  const corrected=await ask("11:00");
+  assert.match(corrected,/11 local = 2026-12-21T16:00/);
+  assert.doesNotMatch(corrected,/10 local|8 local/);
+  assert.equal(searches[1].firstDay,1);
+  assert.equal(searches[1].days,1);
+  assert.equal(searches[1].onePerDay,false);
+  assert.match(await ask(),/8 local/);
+});
+test("a busy requested time returns only nearby alternatives without claiming a booking",async()=>{
+  const {ask}=availability();
+  const result=await ask("12:00");
+  assert.match(result,/unavailable.*11 local.*13 local/);
+  assert.doesNotMatch(result,/14 local|8 local|Booked/);
+});
+test("conflicting clock and period or missing day require clarification before searching",async()=>{
+  const {ask,searches}=availability();
+  for(const args of [["11:00","tomorrow","afternoon"],["13:00","tomorrow","morning"],["09:00",""],["10:00","next_week"],["25:00"],["noon"]]){
+    assert.match(await ask(...args),/Clarify/);
+  }
+  assert.deepEqual(searches,[]);
+});
