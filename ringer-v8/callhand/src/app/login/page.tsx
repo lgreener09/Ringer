@@ -11,14 +11,16 @@ async function sendLink(formData: FormData) {
   const email = String(formData.get("email") ?? "").trim().toLowerCase();
   if (!email) redirect("/login?error=Enter your email");
   const supabase = await supabaseServer();
-  const { error } = await supabase.auth.signInWithOtp({
+  const result = await supabase.auth.signInWithOtp({
     email,
     options: { emailRedirectTo: `${process.env.NEXT_PUBLIC_APP_URL}/auth/callback` },
-  });
+  }).catch(() => null);
+  if (!result) redirect("/login?error=send");
+  const { error } = result;
   // A double tap sends two requests; the second hits Supabase's 60-second per-user limit.
   // The first code is already on its way, so go to the code screen instead of showing an error.
   const alreadySent = error && (error.code === "over_email_send_rate_limit" || /only request this after/i.test(error.message));
-  if (error && !alreadySent) redirect(`/login?error=${encodeURIComponent(error.message)}`);
+  if (error && !alreadySent) redirect("/login?error=send");
   const jar = await cookies();
   jar.set(EMAIL_COOKIE, email, { httpOnly: true, secure: true, sameSite: "lax", path: "/login", maxAge: 60 * 60 });
   redirect("/login?sent=1");
@@ -32,8 +34,8 @@ async function verifyCode(formData: FormData) {
   const token = String(formData.get("code") ?? "").replace(/\D/g, "");
   if (token.length < 6) redirect("/login?sent=1&error=Enter the code from the email");
   const supabase = await supabaseServer();
-  const { error } = await supabase.auth.verifyOtp({ email, token, type: "email" });
-  if (error) redirect(`/login?sent=1&error=${encodeURIComponent("That code didn't work. Check it, or send a new one.")}`);
+  const verified = await supabase.auth.verifyOtp({ email, token, type: "email" }).catch(() => null);
+  if (!verified || verified.error || !verified.data?.session) redirect("/login?sent=1&error=verify");
   jar.delete({ name: EMAIL_COOKIE, path: "/login" });
   redirect("/dashboard");
 }
@@ -50,6 +52,10 @@ export default async function Login({ searchParams }: { searchParams: Promise<{ 
   const jar = await cookies();
   const pendingEmail = jar.get(EMAIL_COOKIE)?.value;
   const showCode = Boolean(sp.sent && pendingEmail);
+  const message = sp.error === "link" ? "That sign-in link didn’t work. Request a new code."
+    : sp.error === "send" ? "We couldn’t send a code right now. Check your email address and try again."
+    : sp.error === "verify" ? "We couldn’t verify the code. Check it or request a new one."
+    : sp.error ? (showCode ? "Enter the code from your email." : "Enter your email to get a new code.") : null;
 
   return (
     <main className="wrap" style={{ maxWidth: 420, paddingTop: 80 }}>
@@ -58,7 +64,7 @@ export default async function Login({ searchParams }: { searchParams: Promise<{ 
         {showCode ? (
           <>
             <p>
-              We emailed a sign-in code to <strong>{pendingEmail}</strong>. Type it below, or tap the link in the email.
+              We emailed a sign-in code to <strong style={{ overflowWrap: "anywhere" }}>{pendingEmail}</strong>. Type it below, or tap the link in the email.
             </p>
             <form action={verifyCode} className="stack">
               <div>
@@ -76,10 +82,10 @@ export default async function Login({ searchParams }: { searchParams: Promise<{ 
                 />
               </div>
               <button className="btn" type="submit">Sign in</button>
-              {sp.error && <p style={{ color: "var(--emergency)" }}>{sp.error}</p>}
+              {message && <p role="alert" style={{ color: "var(--emergency)" }}>{message}</p>}
             </form>
             <form action={startOver}>
-              <button className="btn secondary" type="submit">Use a different email or send a new code</button>
+              <button className="btn secondary" style={{ whiteSpace: "normal" }} type="submit">Use a different email or send a new code</button>
             </form>
           </>
         ) : (
@@ -89,7 +95,7 @@ export default async function Login({ searchParams }: { searchParams: Promise<{ 
               <input id="email" name="email" type="email" required autoComplete="email" />
             </div>
             <button className="btn" type="submit">Email me a sign-in code</button>
-            {sp.error && <p style={{ color: "var(--emergency)" }}>{sp.error}</p>}
+            {message && <p role="alert" style={{ color: "var(--emergency)" }}>{message}</p>}
           </form>
         )}
       </div>

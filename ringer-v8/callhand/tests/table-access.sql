@@ -24,3 +24,20 @@ begin
     or has_column_privilege('authenticated','public.companies','stripe_customer_id','UPDATE')
   then raise exception 'Unexpected application permissions'; end if;
 end $$;
+
+do $$
+declare t regclass; client name;
+begin
+  foreach t in array array['public.pilot_requests'::regclass,'public.usage_reports'::regclass,
+                           'public.notification_self_test'::regclass] loop
+    foreach client in array array['anon'::name,'authenticated'::name] loop
+      if has_any_column_privilege(client,t,'SELECT,INSERT,UPDATE,REFERENCES') or
+         has_table_privilege(client,t,'DELETE,TRIGGER,TRUNCATE') then
+        raise exception 'Client grant on backend table % for %',t,client;
+      end if;
+    end loop;
+    if not has_table_privilege('service_role',t,'SELECT') then
+      raise exception 'Missing backend read access for %',t;
+    end if;
+  end loop;
+end $$;

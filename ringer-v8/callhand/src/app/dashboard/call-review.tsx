@@ -13,11 +13,13 @@ export async function CallReview({ company, timezone, compact = false }: {
   company: string; timezone: string; compact?: boolean;
 }) {
   const db = await supabaseServer();
-  const { data, count, error } = await db.from("call_review")
+  const result = await Promise.resolve(db.from("call_review")
     .select("id,first_seen,caller,reason", { count: "exact" }).eq("company_id", company)
-    .order("first_seen", { ascending: true }).limit(compact ? 1 : 20);
-  if (error) return <div role="alert" className="alert-box err">Call monitoring unavailable. Check your call logs directly.</div>;
-  if (!data?.length) return null;
+    .order("first_seen", { ascending: true }).limit(compact ? 1 : 20)).catch(() => null);
+  if (!result || result.error || !Array.isArray(result.data) || result.count == null ||
+      result.data.length !== Math.min(result.count, compact ? 1 : 20)) return <div role="alert" className="alert-box err">Call monitoring unavailable. Check your call logs directly.</div>;
+  const { data, count } = result;
+  if (!data.length) return null;
   if (compact) return <div className="alert-box info row" role="status">
     <strong>{count} {count === 1 ? "call needs" : "calls need"} review</strong>
     <Link href="/dashboard/calls">Review calls</Link>
