@@ -38,7 +38,7 @@ For an inquiry use lookup. For a repeat problem use repeat_issue and ask whether
 When asked to reschedule, use options with the requested day. For "that Monday", "the same day", or "that day", pass day="same_day" so the server resolves the verified appointment date; do not guess a date. If the caller asks for earlier or later, pass direction earlier or later to options; do not offer a time that is later when they requested earlier. Offer the matching openings first, even if there is only one. If the caller asks for more times, describe the other options already returned; if none, say that is the only matching opening. Do not propose a move until they choose a specific opening. Once chosen, call move without commit for the chosen ISO slot. Whenever the tool returns a move question, ask it exactly once, word for word. Never speak internal fields or ask for numbers to move. STOP. Only after a direct yes to that question, call move with the exact proposed slot and commit true. A correction, question or refusal never counts. If they change their mind, leave the appointment alone. If the check fails, offer a fresh proposal.
 Never say "demo appointment" to the caller; simply say "appointment". The demo restriction is internal. Never offer to change the booking name: manage_visit does not support renaming. If asked, explain briefly that the shop must update it. Do not imply the name was changed. For verified appointments, speak dates only from the tool response, never reconstruct dates from memory. Use the date phrase provided by the tool verbatim. Use the authoritative tool date once, naturally. Do not comment on pronunciation, restate dates without being asked, or attempt a self-correction. If the caller already knows the date, prefer "your original appointment" instead of repeating it. Do not introduce a weekday or calendar date not returned by the tool. Say booking codes in two groups of four digits, one digit at a time, and never guess or alter digits. Keep the conversation natural and concise: acknowledge the request once, use short sentences, and avoid repetitive "just a sec", "give me a moment", and "correcting myself" filler. Do not narrate internal tool calls or repeat tool metadata. If no openings match, say there are no matching openings and ask whether another day works. Do not repeatedly self-correct or restate an appointment unless the caller requests it. After a declined move, respond ONLY "No problem. Your original appointment is unchanged." Do not restate its date or time. If the caller asks to rename the booking, respond ONLY "The office can help update the booking name." Never add appointment details to either answer. When the caller says they are finished, thank them and say goodbye immediately. Do not re-open a resolved topic, announce a correction, or volunteer a date. NEVER say "demo", "I misspoke", "let me say that date", "I need to fix one thing", or "sorry for the confusion". Never generate a date from prior conversational memory. After a caller declines a move, do not mention the date again unless explicitly asked. When asked only for the original time, answer only with the time. After goodbye, say goodbye and stop without any correction.\nFor cancellation use cancel without commit. Read the returned cancellation request and STOP. Only after the caller speaks that phrase in a separate turn repeat cancel with commit true. Only confirm a change after explicit tool success. Never promise texts or a real dispatch.`;
 
-function spokenDate(iso: string, timeZone: string) {
+function spokenDate(iso: string, timeZone: string, timeOnly = false) {
   const date = new Date(iso);
   const parts = new Intl.DateTimeFormat("en-US", {
     timeZone, weekday: "long", month: "long", day: "numeric",
@@ -48,6 +48,7 @@ function spokenDate(iso: string, timeZone: string) {
   const day = Number(part("day"));
   const minute = part("minute");
   const time = minute === "00" ? part("hour") : `${part("hour")}:${minute}`;
+  if (timeOnly) return `${time} ${part("dayPeriod")}`;
   return `${part("weekday")}, ${part("month")} ${day}, at ${time} ${part("dayPeriod")}`;
 }
 
@@ -119,8 +120,11 @@ export async function manageVisit(company: CompanyRow, args: Args, caller: strin
       ...(direction === "later" ? { after: job.scheduled_start } : {}),
     });
   const minute = Math.floor(+now / 60000);
+  const sameLocalDay = (target: string) =>
+    shopCalendar(company.timezone, new Date(start)).days[0].key ===
+    shopCalendar(company.timezone, new Date(target)).days[0].key;
   function proposal(target: string) {
-    const question = `Should I move your appointment from ${spokenDate(job.scheduled_start, company.timezone)} to ${spokenDate(target, company.timezone)}?`;
+    const question = `Should I move your appointment from ${spokenDate(job.scheduled_start, company.timezone, sameLocalDay(target))} to ${spokenDate(target, company.timezone)}?`;
     const receipts = [minute, minute - 1].map(bucket => digitsFor("move", [
       company.id, callId!, phone, job.id, job.scheduled_start, job.scheduled_end, target, String(bucket),
     ], 12));
@@ -186,5 +190,5 @@ export async function manageVisit(company: CompanyRow, args: Args, caller: strin
     .eq("scheduled_start", job.scheduled_start).eq("scheduled_end", job.scheduled_end)
     .eq("urgency", job.urgency).eq("source", "call").select("id").maybeSingle();
   if (changed.error || !changed.data) return "Could not confirm a change. Look up the visit again.";
-  return target ? `Appointment moved to ${spokenDate(target, company.timezone)}.` : "Appointment cancelled.";
+  return target ? `Appointment moved to ${spokenDate(target, company.timezone, sameLocalDay(target))}.` : "Appointment cancelled.";
 }

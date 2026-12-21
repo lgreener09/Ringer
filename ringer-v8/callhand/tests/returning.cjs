@@ -234,3 +234,35 @@ test("conflicting clock and period or missing day require clarification before s
   }
   assert.deepEqual(searches,[]);
 });
+
+test("same-day move reads one Toronto date, checks both times and confirms just the new time",async()=>{
+  const next="2026-12-21T20:00:00.000Z";
+  const {call,job}=fixture({start:"2026-12-21T16:00:00.000Z",end:"2026-12-21T17:30:00.000Z",slots:[next]});
+  const args={action:"move",slot:next};
+  const result=await call(args);
+  const question=result.split('"')[1];
+  assert.equal(question,"Should I move your appointment from 11 AM to Monday, December 21, at 3 PM?");
+  const commit=q=>call({...args,commit:true},[{role:"tool",content:result},
+    {role:"assistant",content:q},{role:"user",content:"Yes, please."}]);
+  assert.match(await commit(question.replace("11 AM","9 AM")),/No change/);
+  assert.match(await commit(question.replace("3 PM","4 PM")),/No change/);
+  assert.equal(await commit(question),"Appointment moved to 3 PM.");
+  assert.equal(job.scheduled_start,next);
+});
+
+test("voice search checks real Toronto slots and avoids the occupied requested hour",async()=>{
+  const tz=require("date-fns-tz");
+  const calendar={from(){return this},select(){return this},eq(){return this},in(){return this},gte(){return this},
+    lte(){return {data:[{id:"occupied",scheduled_start:"2026-12-21T16:00Z",scheduled_end:"2026-12-21T17:00Z"}]}}};
+  const {findOpenSlots}=load("scheduling",{...tz,...require("date-fns"),shopCalendar,supabaseAdmin:()=>calendar},"findOpenSlots");
+  const deps={...tz,findOpenSlots,shopCalendar,getTradePack:()=>({}),getJobType:()=>({duration_minutes:60}),
+    Date:class extends Date{constructor(...args){super(...(args.length?args:["2026-12-20T16:00:00Z"]))}}};
+  const body=stripTypeScriptTypes(fs.readFileSync("src/app/api/voice/vapi/route.ts","utf8"))
+    .replace(/^import .*$/gm,"").replace(/export /g,"");
+  const run=Function(...Object.keys(deps),body+"\nreturn runTool")(...Object.values(deps));
+  const ask=local_time=>run({...shop,business_hours:{mon:["08:00","17:00"]}},"check_availability",{day:"tomorrow",local_time},{});
+  const blocked=await ask("11:00");
+  assert.match(blocked,/unavailable.*10:00 AM.*12:00 PM/);
+  assert.doesNotMatch(blocked,/11:00 AM/);
+  assert.match(await ask("15:00"),/Requested opening found.*3:00 PM/);
+});
