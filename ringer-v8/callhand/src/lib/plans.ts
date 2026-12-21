@@ -27,7 +27,7 @@ export const PLANS: Record<PlanId, Plan> = {
   starter: {
     id: "starter",
     name: "Starter",
-    priceCad: 49,
+    priceCad: 79,
     includedMinutes: 100,
     overagePerMinuteCad: null,
     maxWorkers: 1,
@@ -52,9 +52,9 @@ export const PLANS: Record<PlanId, Plan> = {
   pro: {
     id: "pro",
     name: "Pro",
-    priceCad: 149,
+    priceCad: 249,
     includedMinutes: 500,
-    overagePerMinuteCad: 0.3,
+    overagePerMinuteCad: 0.55,
     maxWorkers: 3,
     features: {
       booking: true,
@@ -72,15 +72,15 @@ export const PLANS: Record<PlanId, Plan> = {
       "Job cards with address and map to up to 3 crew",
       "Confirmation, reminder and on-the-way texts to customers",
       "Google review requests after the job",
-      "500 minutes, then $0.30/min",
+      "500 minutes, then $0.55/min",
     ],
   },
   crew: {
     id: "crew",
     name: "Crew",
-    priceCad: 299,
+    priceCad: 499,
     includedMinutes: 1200,
-    overagePerMinuteCad: 0.25,
+    overagePerMinuteCad: 0.45,
     maxWorkers: null,
     features: {
       booking: true,
@@ -94,7 +94,7 @@ export const PLANS: Record<PlanId, Plan> = {
     bullets: [
       "Everything in Pro",
       "Unlimited crew members",
-      "1,200 minutes, then $0.25/min",
+      "1,200 minutes, then $0.45/min",
       "Priority support",
     ],
   },
