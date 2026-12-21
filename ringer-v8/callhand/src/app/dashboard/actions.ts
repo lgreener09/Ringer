@@ -474,10 +474,19 @@ export async function acceptTerms() {
 export async function reviewCall(fd: FormData) {
   const ctx = await getCtx();
   blockInPreview(ctx, "/dashboard/calls");
-  const db = await supabaseServer();
-  const { error } = await db.from("call_watch").update({ reviewed: true })
-    .eq("company_id", ctx.company.id).eq("id", String(fd.get("id"))).select("id").single();
-  if (error) redirect("/dashboard/calls?review=failed");
+  const id = String(fd.get("id") ?? "").trim();
+  let confirmed = false;
+  if (id) {
+    try {
+      const db = await supabaseServer();
+      const { data, error } = await db.from("call_watch").update({ reviewed: true })
+        .eq("company_id", ctx.company.id).eq("id", id).select("id").single();
+      confirmed = !error && data?.id === id;
+    } catch {
+      // A lost response does not confirm that the flag was cleared.
+    }
+  }
+  if (!confirmed) redirect("/dashboard/calls?review=failed");
   revalidatePath("/dashboard/calls");
   revalidatePath("/dashboard");
 }

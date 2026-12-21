@@ -93,3 +93,15 @@ test("navigation preserves healthy counts and page content during partial outage
     assert.doesNotMatch(html,/private/);
   }
 });
+
+test("onboarding keeps validation visible before fields and never echoes an arbitrary URL message",async()=>{
+  const Page=component("onboarding/page",{
+    "node:crypto":require("node:crypto"),"@/lib/trade-packs":{listTradePacks:()=>[]}
+  });
+  for(const error of ["Enter a valid 10-digit mobile number","untrusted".repeat(200)]){
+    const html=renderToStaticMarkup(await Page({searchParams:Promise.resolve({error})}));
+    assert.ok(html.indexOf('role="alert"')>=0 && html.indexOf('role="alert"')<html.indexOf('id="name"'));
+    assert.match(html,error.startsWith("Enter")?/10-digit/:/Check your setup details/);
+    assert.doesNotMatch(html,/untrusted/);
+  }
+});

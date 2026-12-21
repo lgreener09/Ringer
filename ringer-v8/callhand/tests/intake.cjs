@@ -214,3 +214,32 @@ test("voice booking rejects both Toronto fall-back offsets before creating a vis
   assert.deepEqual(f.attempts,[]);
   assert.match(await submit("02:30:00-05:00"),/^Booked/);
 });
+
+test("emergency tracking distinguishes outages from a confirmed empty dashboard",async()=>{
+  for(const result of [new Error("offline"),{data:null},{data:[{}]},{error:true,data:[]},{data:[]},{data:[{job_id:"job"}]}]){
+    const db={from(){return this},select(){return this},eq(){return this},in(){return this},order(){return this},
+      async limit(){if(result instanceof Error) throw result;return result}};
+    const {emergencyDeliveryChecks}=load("lib/dashboard/data",{supabaseServer:()=>db},"emergencyDeliveryChecks");
+    const actual=await emergencyDeliveryChecks({company:{id:"shop"}});
+    assert.deepEqual(actual,result.error||!result.data||result.data.some(r=>!r.job_id)?null:result.data.map(r=>r.job_id));
+  }
+});
+
+test("review actions refresh only after confirmation for the selected shop and call",async()=>{
+  for(const result of [new Error("offline"),{data:null},{data:{id:"other"}},{error:true},{data:{id:"call"}}]){
+    const refreshed=[], filters=[];
+    const db={from(){return this},update(){return this},eq(k,v){filters.push([k,v]);return this},select(){return this},
+      async single(){if(result instanceof Error)throw result;return result}};
+    const {reviewCall}=load("app/dashboard/actions",{supabaseServer:()=>db,getCtx:()=>({company:{id:"shop"}}),
+      blockInPreview(){},redirect:url=>{throw Error(url)},revalidatePath:path=>refreshed.push(path)},"reviewCall");
+    const request=reviewCall(new Map([["id","call"]]));
+    if(result.data?.id==="call"){
+      await request;
+      assert.deepEqual(refreshed,["/dashboard/calls","/dashboard"]);
+    }else{
+      await assert.rejects(request,/review=failed/);
+      assert.deepEqual(refreshed,[]);
+    }
+    assert.deepEqual(filters,[["company_id","shop"],["id","call"]]);
+  }
+});

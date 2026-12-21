@@ -25,7 +25,8 @@ async function createCompany(formData: FormData) {
   if (!name || !phone) redirect("/onboarding?error=Name and phone are required");
   if (formData.get("terms") !== "on") redirect("/onboarding?error=Please accept the terms of service to continue");
 
-  const supabase = await supabaseServer();
+  const supabase = await supabaseServer().catch(() => null);
+  if (!supabase) redirect("/onboarding?error=shop-unavailable");
   const base = slugify(name) || "shop";
   // Add a short suffix so two "ABC Plumbing" shops don't collide.
   const slug = `${base}-${token.slice(0, 16)}`;
@@ -68,11 +69,20 @@ export default async function Onboarding({ searchParams }: { searchParams: Promi
     );
   }
   const packs = listTradePacks();
+  const knownErrors = [
+    "Reload the setup form",
+    "Enter a valid 10-digit mobile number",
+    "Check the business name and trade",
+    "Name and phone are required",
+    "Please accept the terms of service to continue",
+  ];
+  const message = sp.error && (knownErrors.includes(sp.error) ? sp.error : "Check your setup details and try again.");
   return (
     <main className="wrap" style={{ maxWidth: 520, paddingTop: 60 }}>
       <form action={createCompany} className="card stack">
         <input type="hidden" name="request" value={randomUUID().replaceAll("-", "")}/>
         <h1>Set up your shop</h1>
+        {message && <p role="alert" style={{ color: "var(--emergency)", overflowWrap: "anywhere" }}>{message}</p>}
         <div>
           <label htmlFor="name">Business name</label>
           <input id="name" name="name" maxLength={100} required placeholder="e.g. Peel Region Plumbing" />
@@ -96,8 +106,7 @@ export default async function Onboarding({ searchParams }: { searchParams: Promi
             <a href="/privacy" target="_blank" rel="noreferrer">privacy policy</a>, including that callers are told they&apos;ve reached an AI receptionist and that calls are recorded.
           </span>
         </label>
-        <button className="btn" type="submit">Create my front desk</button>
-        {sp.error && <p role="alert" style={{ color: "var(--emergency)" }}>{sp.error}</p>}
+        <button className="btn" type="submit" style={{ minHeight: 44, whiteSpace: "normal" }}>Create my front desk</button>
       </form>
     </main>
   );
