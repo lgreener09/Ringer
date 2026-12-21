@@ -141,3 +141,15 @@ test("fresh unconfirmed dispatch does not request a premature escalation",async(
   assert.deepEqual(f.claims,[25]);
   assert.deepEqual(f.emails,[]);
 });
+
+test("empty report retries cannot erase details needed to review a missed call",async()=>{
+  const f=reports();
+  const recordingUrl="https://example.invalid/synthetic";
+  await f.report({analysis:{summary:"Fixture"},artifact:{transcript:"Sample",recordingUrl}},caller);
+  await f.report({summary:" ",artifact:{transcript:null,recordingUrl:""}});
+  await f.report({});
+  assert.deepEqual([f.row.summary,f.row.transcript,f.row.recording_url],["Fixture","Sample",recordingUrl]);
+  await f.report({analysis:{summary:" "},summary:"Updated"});
+  assert.equal(f.row.summary,"Updated");
+  assert.deepEqual(f.followups,[]);
+});

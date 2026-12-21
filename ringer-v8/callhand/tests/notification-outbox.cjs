@@ -28,6 +28,7 @@ function fixture(options = {}) {
             assert.deepEqual(filters,{company_id:"shop",id:"row",lease:"token",status:"sending"});
             return {data:options.lost?null:{id:"row"}};
           }
+          if(table===options.rejectLookup) throw Error("offline");
           if(table==="companies") return {data:{oncall_phone:"primary",owner_phone:"owner",is_demo:options.demo}};
           assert.deepEqual(filters,{company_id:"shop",id:"job"});
           return {data:{urgency:"emergency",status:"new",...options.job}};
@@ -112,5 +113,19 @@ test("only one production runner can send the requested inbox check",async()=>{
     assert.equal(sends,environment==="production"?1:0);
     assert.equal(state,environment==="preview"?"requested":fail?"failed":"accepted");
     assert.equal(results.filter(r=>r.status==="rejected").length,fail?1:0);
+  }
+});
+
+test("rejected emergency lookups release the lease with bounded retries before any provider work",async()=>{
+  for(const rejectLookup of ["companies","jobs"]) {
+    for(const attempts of [1,5]) {
+      const f=fixture({rejectLookup,item:{kind:"escalation",attempts}});
+      const status=attempts===5?"exhausted":"pending";
+      assert.deepEqual(await f.run(),{[status]:1});
+      assert.deepEqual([f.mail,f.calls],[[],[]]);
+      assert.equal(f.writes[0].lease,null);
+      assert.equal(f.writes[0].last_error,"lookup_failed");
+      assert.ok(Date.parse(f.writes[0].next_attempt_at)>Date.now());
+    }
   }
 });
