@@ -96,12 +96,17 @@ test("no, corrections, wrong time and unrelated confirmations never move a visit
   const spoken=question;
   assert.match(await call({...args,commit:true},[{role:"tool",content:result},{role:"assistant",content:spoken},{role:"user",content:"Yep, please!"}]),/moved/);
 });
+function cancellationTurns(result) {
+  const request=result.slice("No change yet. ".length,result.indexOf(" Wait for a new reply."));
+  return [{role:"tool_call_result",result},{role:"bot",message:request},{role:"user",message:result.split('"')[1]}];
+}
 test("cancellation needs caller speech and cannot be repeated",async()=>{
   const {call,job}=fixture(),args={action:"cancel"};
-  const phrase=(await call(args)).split('"')[1];
+  const turns=cancellationTurns(await call(args));
   assert.match(await call({...args,commit:true},"no"),/No change/);
   assert.equal(job.status,"scheduled");
-  assert.match(await call({...args,commit:true},phrase),/cancelled/);
+  assert.match(await call({...args,commit:true},turns[2].message),/No change/);
+  assert.match(await call({...args,commit:true},turns),/cancelled/);
   assert.match(await call(args),/cannot be changed/);
 });
 test("never change emergency, dispatched or past jobs",async()=>{
@@ -187,8 +192,9 @@ test("a refusal ends a proposed change without another date or confirmation prom
 });
 test("a cancellation phrase repeated as a question leaves the visit alone",async()=>{
   const {call,job}=fixture();
-  const phrase=(await call({action:"cancel"})).split('"')[1];
-  assert.match(await call({action:"cancel",commit:true},phrase+"?"),/No change/);
+  const turns=cancellationTurns(await call({action:"cancel"}));
+  turns[2].message+="?";
+  assert.match(await call({action:"cancel",commit:true},turns),/No change/);
   assert.equal(job.status,"scheduled");
 });
 
@@ -285,4 +291,27 @@ test("shops without visit management receive explicit change guidance and no loo
     if(!throttled)assert.equal(search.function.parameters.properties.local_time.type,"string");
     else assert.equal(search,undefined);
   }
+});
+
+test("an old cancellation reply cannot apply to a changed visit or another call",async()=>{
+  const {job,call}=fixture();
+  const turns=cancellationTurns(await call({action:"cancel"}));
+  const commit={action:"cancel",commit:true};
+  assert.match(await call(commit,turns,shop,caller,"other"),/No change/);
+  assert.match(await call(commit,turns,shop,caller,"call",new Date(+now+120000)),/No change/);
+  job.scheduled_end="2026-12-17T21:00:00.000Z";
+  assert.match(await call(commit,turns),/No change/);
+  assert.equal(job.status,"scheduled");
+});
+test("wrong readbacks and intervening turns never authorize cancellation",async()=>{
+  const {job,call}=fixture(),commit={action:"cancel",commit:true};
+  const [tool,bot,user]=cancellationTurns(await call({action:"cancel"}));
+  for(const messages of [[bot,user],[tool,{...bot,message:bot.message.replace("2 PM","3 PM")},user],
+      [tool,bot,{role:"user",message:"wait"},user],[tool,bot,user,{role:"tool",content:"lookup"}]]){
+    assert.match(await call(commit,messages),/No change/);
+  }
+  assert.equal(job.status,"scheduled");
+  const messages=[{role:"tool",content:tool.result},{role:"assistant",content:bot.message.replaceAll('"',"")},
+    {role:"user",content:user.message+"."}];
+  assert.match(await call(commit,messages,shop,caller,"call",new Date(+now+60000)),/cancelled/);
 });
