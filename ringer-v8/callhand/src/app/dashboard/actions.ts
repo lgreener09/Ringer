@@ -423,10 +423,18 @@ export async function saveSettings(fd: FormData) {
   for (const key of DAYS) {
     const open = str(fd, `${key}_open`);
     const close = str(fd, `${key}_close`);
-    hours[key] = fd.get(`${key}_on`) && open && close && open < close ? [open, close] : null;
+    if (!fd.has(`${key}_on`)) {
+      hours[key] = null;
+      continue;
+    }
+    const clock = /^(?:[01]\d|2[0-3]):[0-5]\d$/;
+    if (!clock.test(open) || !clock.test(close) || open >= close) {
+      redirect(`/dashboard/settings?error=Check ${key.toUpperCase()} hours. Enter a closing time after opening or uncheck that day. Nothing saved.`);
+    }
+    hours[key] = [open, close];
   }
   const supabase = await supabaseServer();
-  const { error: settingsError } = await supabase
+  const { data: savedShop, error: settingsError } = await supabase
     .from("companies")
     .update({
       name: str(fd, "name") || ctx.company.name,
@@ -449,7 +457,7 @@ export async function saveSettings(fd: FormData) {
         : {}),
     })
     .eq("id", ctx.company.id).select("id").single();
-  if (settingsError) redirect("/dashboard/settings?error=Settings could not be saved. Please retry.");
+  if (settingsError || savedShop?.id !== ctx.company.id) redirect("/dashboard/settings?error=Settings could not be saved. Please retry.");
   revalidatePath("/dashboard", "layout");
   redirect("/dashboard/settings?saved=1");
 }

@@ -313,3 +313,35 @@ test("an old dashboard tab cannot replace a changed appointment or silently rein
     assert.deepEqual([f.bounds,f.writes,f.texts],[[],[],[]]);
   }
 });
+
+function settingsFixture(saved={data:{id:"shop"}}){
+  const writes=[],refreshes=[];
+  const db={from(t){assert.equal(t,"companies");return this},update(payload){writes.push(payload);return this},
+    eq(k,v){assert.deepEqual([k,v],["id","shop"]);return this},select(){return this},single(){return saved}};
+  const {saveSettings}=load("app/dashboard/actions",{
+    getCtx:()=>({company:{id:"shop",name:"Fixture"}}),blockInPreview(){},supabaseServer:()=>db,
+    isSafeUrl:()=>false,getPlan:()=>({features:{customerTexts:false}}),
+    redirect:url=>{throw Error(url)},revalidatePath:path=>refreshes.push(path)
+  },"saveSettings");
+  const submit=fields=>saveSettings(new Map(Object.entries(fields)));
+  return {submit,writes,refreshes};
+}
+test("invalid checked hours reject the entire settings update without closing a workday",async()=>{
+  const f=settingsFixture();
+  for(const [open,close] of [["","17:00"],["08:00",""],["08:00","08:00"],["18:00","08:00"],["07:60","17:00"],["08:00","24:00"]]){
+    await assert.rejects(f.submit({wed_on:"on",wed_open:open,wed_close:close}),/Check WED hours/);
+  }
+  assert.deepEqual([f.writes,f.refreshes],[[],[]]);
+});
+test("settings preserve valid hours, honour unchecked days and require shop confirmation",async()=>{
+  const fields={mon_on:"on",mon_open:"08:15",mon_close:"17:30",tue_open:"08:00",tue_close:"17:00"};
+  const f=settingsFixture();
+  await assert.rejects(f.submit(fields),/saved=1/);
+  assert.deepEqual(f.writes[0].business_hours.mon,["08:15","17:30"]);
+  assert.equal(f.writes[0].business_hours.tue,null);
+  for(const saved of [{data:null},{data:{id:"other"}},{error:true}]){
+    const failed=settingsFixture(saved);
+    await assert.rejects(failed.submit(fields),/could not be saved/);
+    assert.deepEqual(failed.refreshes,[]);
+  }
+});

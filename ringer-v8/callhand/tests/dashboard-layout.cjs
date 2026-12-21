@@ -23,8 +23,25 @@ test("dashboard cards and long names fit at mobile and desktop widths", {skip:!c
   const setup = require("react-dom/server").renderToStaticMarkup(
     await page.default({searchParams:Promise.resolve({error:"Enter a valid 10-digit mobile number"})})
   );
+  const settings={};
+  const settingsJs=ts.transpileModule(fs.readFileSync("src/app/dashboard/settings/page.tsx","utf8"),{
+    compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022,jsx:ts.JsxEmit.ReactJSX}
+  }).outputText;
+  const deps={
+    "react/jsx-runtime":require("react/jsx-runtime"),"next/link":{default:"a"},
+    "../ui":{Notice:()=>null,PageHead:()=>null},"@/lib/notify":{smsConfigured:()=>false},
+    "@/lib/dashboard/data":{getCtx:()=>({company:{name:"Fixture",timezone:"America/Toronto"}})},
+    "@/lib/email":{inboundAddress:()=>"fixture@example.invalid"},
+    "@/lib/trade-packs":{getTradePack:()=>({label:"Plumbing"})},
+    "@/lib/plans":{getPlan:()=>({features:{customerTexts:true}})}
+  };
+  Function("require","exports",settingsJs)(key=>deps[key]??{},settings);
+  const settingsHtml=require("react-dom/server").renderToStaticMarkup(
+    await settings.default({searchParams:Promise.resolve({})}));
+  const hours=settingsHtml.match(/<section id="hours"[\s\S]*?<\/section>/)?.[0];
+  assert.ok(hours);
   const warning = '<div class="banner warn" role="alert">Callback and inbox counts are unavailable. <a href="/dashboard">Reload overview</a></div>';
-  const srcdoc = ("<!doctype html>"+fixture+warning+recovery+setup).replaceAll("&","&amp;").replaceAll('"',"&quot;");
+  const srcdoc = ("<!doctype html>"+fixture+warning+recovery+setup+'<main class="content"><div class="card">'+hours+'</div></main>').replaceAll("&","&amp;").replaceAll('"',"&quot;");
   const widths=[320,375,390,430,768,1280];
   const frames=widths.map(width=>'<iframe width="'+width+'" height="1250" srcdoc="'+srcdoc+'" ></iframe>').join("");
   const file=path.join(dir,"index.html");
@@ -39,7 +56,9 @@ test("dashboard cards and long names fit at mobile and desktop widths", {skip:!c
         const submit=doc.querySelector('form.card button[type="submit"]');
         const message=doc.querySelector('form.card [role="alert"]');
         if (!submit || submit.getBoundingClientRect().height<44 || !message?.textContent.includes("10-digit")) return "setup";
-        const overflow=[doc.documentElement,...doc.querySelectorAll(".item,.stat,.topbar,.card-head,.alert-box,.spread,.banner,.wrap,.card,.card .btn")].some(el=>el.scrollWidth>el.clientWidth);
+        const clocks=[...doc.querySelectorAll('.hours-row input[type="time"]')];
+        if(clocks.length!==14 || clocks.some(el=>el.getBoundingClientRect().height<44))return "hours";
+        const overflow=[doc.documentElement,...doc.querySelectorAll(".item,.stat,.topbar,.card-head,.alert-box,.spread,.banner,.wrap,.card,.card .btn,.hours-row")].some(el=>el.scrollWidth>el.clientWidth);
         return overflow ? frame.width : "ok";
       });
       document.body.dataset.results=results.join(",");

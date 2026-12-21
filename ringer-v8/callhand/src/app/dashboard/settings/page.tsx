@@ -151,7 +151,7 @@ export default async function Settings({ searchParams }: { searchParams: Promise
           <div>
             <h2>Booking hours</h2>
             <p className="muted" style={{ margin: "4px 0 0" }}>
-              Ringer answers 24/7, but only books routine jobs inside these hours. Emergencies always go to on-call.
+              Use your shop time zone ({c.timezone}). For each checked day, choose an opening and a later closing time on the same day. Uncheck days when you’re closed.
             </p>
           </div>
           {DAYS.map(([key, label]) => {
@@ -170,7 +170,7 @@ export default async function Settings({ searchParams }: { searchParams: Promise
         </section>
 
         <div>
-          <button className="btn" type="submit">{preview ? "Save (demo)" : "Save settings"}</button>
+          <button className="btn" type="submit" style={{ minHeight: 44 }}>{preview ? "Save (demo)" : "Save settings"}</button>
         </div>
       </form>
     </div>
