@@ -5,6 +5,14 @@ import { supabaseServer } from "@/lib/supabase/server";
 import { listTradePacks } from "@/lib/trade-packs";
 import { TERMS_VERSION } from "@/lib/terms";
 
+const setupErrors = {
+  request: "Reload the setup form",
+  phone: "Enter a valid 10-digit mobile number",
+  business: "Check the business name and trade",
+  required: "Name and phone are required",
+  terms: "Please accept the terms of service to continue",
+};
+
 function slugify(name: string): string {
   return name
     .toLowerCase()
@@ -19,11 +27,11 @@ async function createCompany(formData: FormData) {
   const trade = String(formData.get("trade") ?? "plumbing");
   const phone = phoneKey(String(formData.get("phone") ?? "").trim());
   const token = String(formData.get("request") ?? "");
-  if (!/^[a-f0-9]{32}$/.test(token)) redirect("/onboarding?error=Reload the setup form");
-  if (!/^\+1[2-9]\d{2}[2-9]\d{6}$/.test(phone)) redirect("/onboarding?error=Enter a valid 10-digit mobile number");
-  if (name.length > 100 || !listTradePacks().some(p => p.id === trade)) redirect("/onboarding?error=Check the business name and trade");
-  if (!name || !phone) redirect("/onboarding?error=Name and phone are required");
-  if (formData.get("terms") !== "on") redirect("/onboarding?error=Please accept the terms of service to continue");
+  if (!/^[a-f0-9]{32}$/.test(token)) redirect("/onboarding?error=" + setupErrors.request);
+  if (!/^\+1[2-9]\d{2}[2-9]\d{6}$/.test(phone)) redirect("/onboarding?error=" + setupErrors.phone);
+  if (name.length > 100 || !listTradePacks().some(p => p.id === trade)) redirect("/onboarding?error=" + setupErrors.business);
+  if (!name || !phone) redirect("/onboarding?error=" + setupErrors.required);
+  if (formData.get("terms") !== "on") redirect("/onboarding?error=" + setupErrors.terms);
 
   const supabase = await supabaseServer().catch(() => null);
   if (!supabase) redirect("/onboarding?error=shop-unavailable");
@@ -69,13 +77,7 @@ export default async function Onboarding({ searchParams }: { searchParams: Promi
     );
   }
   const packs = listTradePacks();
-  const knownErrors = [
-    "Reload the setup form",
-    "Enter a valid 10-digit mobile number",
-    "Check the business name and trade",
-    "Name and phone are required",
-    "Please accept the terms of service to continue",
-  ];
+  const knownErrors = Object.values(setupErrors);
   const message = sp.error && (knownErrors.includes(sp.error) ? sp.error : "Check your setup details and try again.");
   return (
     <main className="wrap" style={{ maxWidth: 520, paddingTop: 60 }}>

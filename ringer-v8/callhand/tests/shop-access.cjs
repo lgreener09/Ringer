@@ -105,3 +105,13 @@ test("onboarding keeps validation visible before fields and never echoes an arbi
     assert.doesNotMatch(html,/untrusted/);
   }
 });
+
+test("a failed setup client opens recovery without exposing the provider error",async()=>{
+  const src=fs.readFileSync("src/app/onboarding/page.tsx","utf8").split("export default async function")[0];
+  const form=new FormData();
+  for(const [key,value] of Object.entries({name:"Fixture",request:"a".repeat(32),phone:"+14165550123",terms:"on"})) form.set(key,value);
+  const create=Function("listTradePacks","phoneKey","redirect","supabaseServer",
+    stripTypeScriptTypes(src).replace(/^import .*$/gm,"")+"\nreturn createCompany")(
+    ()=>[{id:"plumbing"}],phone=>phone,redirect,async()=>{throw Error("private")});
+  await assert.rejects(create(form),e=>e.message==="/onboarding?error=shop-unavailable");
+});
