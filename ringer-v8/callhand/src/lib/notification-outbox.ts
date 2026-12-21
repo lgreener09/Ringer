@@ -28,7 +28,7 @@ async function deliver(item: Alert) {
       db.from("jobs").select("status,urgency,source,summary,address,scheduled_start,job_type,customer:customers(company_id,name,phone),worker:workers(company_id,active,phone)")
         .eq("company_id", item.company_id).eq("id", item.job_id).single(),
     ]);
-    if (shop.error || job.error) return retry(item, "lookup_failed");
+    if (shop.error || job.error || !shop.data || !job.data) return retry(item, "lookup_failed");
     const c = shop.data, j = job.data as unknown as {
       status: string; urgency: "emergency" | "urgent" | "routine"; source: "call" | "email" | "manual";
       summary: string; address: string | null; scheduled_start: string | null; job_type: string;
@@ -81,6 +81,8 @@ async function deliver(item: Alert) {
 export async function processNotificationOutbox(limit = 25, company?: string, job?: string) {
   const db = supabaseAdmin();
   const totals: Record<string, number> = {};
+  let incomplete = false;
+  let escalations = 0;
   async function batch(size: number) {
     const { data, error } = await db.rpc("claim_notification_outbox", {
       p_limit: size, p_company: company ?? null, p_job: job ?? null,
@@ -94,13 +96,21 @@ export async function processNotificationOutbox(limit = 25, company?: string, jo
         .eq("status", "sending").select("id").single();
       if (saved.error || !saved.data) throw Error("Lost notification lease");
       totals[patch.status] = (totals[patch.status] ?? 0) + 1;
+      // Mirror the database escalation trigger only after our lease update succeeded.
+      if (item.emergency && item.kind === "dispatch" &&
+          (["unknown", "exhausted", "pending"].includes(patch.status) ||
+           (patch.status === "accepted" && Date.now() - Date.parse(item.created_at) >= 120_000))) {
+        escalations++;
+      }
       if (["unknown","exhausted"].includes(patch.status))
         console.error("Notification needs manual review", item.job_id, item.kind);
     }));
-    if (results.some(r => r.status === "rejected")) throw Error("Notification processing incomplete");
+    if (results.some(r => r.status === "rejected")) incomplete = true;
   }
   await batch(limit);
-  // Pick up newly triggered emergency email without waiting for the next tick.
-  if (totals.pending || totals.unknown || totals.exhausted) await batch(1);
+  // One bounded follow-up, even if another row lost its lease. The database
+  // orders emergency email first and enforces one escalation per job.
+  if (escalations > 0) await batch(Math.min(escalations, 25));
+  if (incomplete) throw Error("Notification processing incomplete");
   return totals;
 }
