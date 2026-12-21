@@ -13,8 +13,11 @@ import { Icon, fmtPhone } from "./ui";
 export default async function DashboardLayout({ children }: { children: React.ReactNode }) {
   const ctx = await getCtx();
   const { company } = ctx;
-  const [open, attention] = await Promise.all([listJobs(ctx, "open"), listThreads(ctx, "attention")]);
-  const callbacks = open.filter((j) => j.status === "new" && !j.scheduled_start).length;
+  // Badge failures must not make unrelated pages or navigation inaccessible.
+  const [open, attention] = await Promise.allSettled([listJobs(ctx, "open"), listThreads(ctx, "attention")]);
+  const callbacks = open.status === "fulfilled"
+    ? open.value.filter((j) => j.status === "new" && !j.scheduled_start).length : null;
+  const emails = attention.status === "fulfilled" ? attention.value.length : null;
   const active = isServiceActive(company.subscription_status);
   const theme = process.env.NEXT_PUBLIC_THEME === "green" ? "green" : "blue";
 
@@ -28,7 +31,7 @@ export default async function DashboardLayout({ children }: { children: React.Re
           <strong>{company.name}</strong>
           {getPlan(company.plan).name} plan
         </div>
-        <Nav callbacks={callbacks} emails={attention.length} />
+        <Nav callbacks={callbacks ?? 0} emails={emails ?? 0} />
         <div className="side-foot">
           {company.ai_phone_number && (
             <div className="side-number">
@@ -59,6 +62,13 @@ export default async function DashboardLayout({ children }: { children: React.Re
         {company.subscription_status === "past_due" && (
           <div className="banner warn">
             Your last payment failed. <Link href="/dashboard/billing">Update your card</Link> to avoid a pause.
+          </div>
+        )}
+        {(callbacks === null || emails === null) && (
+          <div className="banner warn" role="alert">
+            {callbacks === null && emails === null ? "Callback and inbox counts are unavailable."
+              : callbacks === null ? "Callback count is unavailable." : "Inbox count is unavailable."}{" "}
+            <a href="/dashboard">Reload overview</a>
           </div>
         )}
         <header className="topbar">

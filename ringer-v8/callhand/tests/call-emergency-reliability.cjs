@@ -1,0 +1,143 @@
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const { stripTypeScriptTypes } = require("node:module");
+const fs = require("node:fs");
+
+function load(path, scope, name) {
+  const source = stripTypeScriptTypes(fs.readFileSync("src/" + path + ".ts", "utf8"))
+    .replace(/^import .*$/gm, "").replace(/export /g, "");
+  return Function(...Object.keys(scope), source + "\nreturn " + name)(...Object.values(scope));
+}
+
+function reports({watchError = false, linked = false} = {}) {
+  const row = {}, followups = [], usage = [];
+  const shop = {id:"fixture", owner_phone:"(416) 555-0123", oncall_phone:"4165550124"};
+  const db = { from(table) {
+    const filters = {};
+    return {
+      select(){ return this; },
+      eq(k,v){ filters[k]=v; return this; },
+      maybeSingle(){
+        if(table === "companies") return {data:shop};
+        assert.equal(table,"calls");
+        assert.deepEqual(filters,{company_id:shop.id,vapi_call_id:"call"});
+        return {data:{job_id:linked ? "linked" : null}};
+      },
+      upsert(values){
+        if(table === "call_watch") return {error:watchError};
+        assert.equal(table,"calls");
+        Object.assign(row,values);
+        return {};
+      }
+    };
+  }};
+  const post = load("app/api/voice/vapi/route", {
+    phoneKey:load("lib/voice/identity", {}, "phoneKey"),
+    process:{env:{VAPI_SERVER_SECRET:"fixture"}}, supabaseAdmin:()=>db,
+    NextResponse:{json:(_,opts)=>opts?.status ?? 200}, console:{error(){}},
+    sendCustomerText:async (_,kind,job,caller)=>followups.push([kind,caller]),
+    afterCallUsage:async ()=>usage.push(true)
+  }, "POST");
+  function report(fields, number) {
+    const message = {type:"end-of-call-report", phoneNumber:{number:"line"},
+      call:{id:"call",customer:{number}}, ...fields};
+    return post({headers:{get:()=>"fixture"},json:async()=>({message})});
+  }
+  return {report,row,followups,usage};
+}
+const short = {endedReason:"customer-ended-call",durationSeconds:12};
+const caller = "+14165550125";
+
+test("partial report retries preserve missed-call reason, duration and callback number", async()=>{
+  const f = reports();
+  assert.equal(await f.report(short,caller),200);
+  assert.equal(await f.report({endedReason:" ",durationSeconds:null}),200);
+  assert.equal(f.row.ended_reason,short.endedReason);
+  assert.equal(f.row.duration_seconds,12);
+  assert.equal(f.row.from_number,caller);
+  assert.deepEqual(f.followups,[["missed_call",caller]]);
+});
+
+test("unknown durations, staff numbers and linked visits suppress automatic follow-up", async()=>{
+  const f = reports();
+  for (const durationSeconds of [undefined,null,-1,"20",NaN,Infinity,90]) {
+    await f.report({...short,durationSeconds},caller);
+  }
+  for (const phone of ["+14165550123","+14165550124","anonymous"]) await f.report(short,phone);
+  assert.deepEqual(f.followups,[]);
+  const linked = reports({linked:true});
+  await linked.report(short,caller);
+  assert.deepEqual(linked.followups,[]);
+});
+
+test("a failed watch write asks for a retry without downstream effects", async()=>{
+  const f = reports({watchError:true});
+  assert.equal(await f.report(short,caller),503);
+  assert.deepEqual([f.followups,f.usage],[[],[]]);
+});
+
+function emergencyBatch(ages, loseOwner = false) {
+  const claims = [], emails = [], saved = [];
+  const dispatch = ages.map((age,i)=>({
+    id:"dispatch"+i, job_id:"job"+i, company_id:"shop", emergency:true, kind:"dispatch",
+    attempts:1, lease:"lease", sid:"sid"+i, created_at:new Date(Date.now()-age).toISOString()
+  }));
+  const first = [...dispatch];
+  if (loseOwner) first.push({...dispatch[0],kind:"owner",id:"lost"});
+  const due = dispatch.filter((_,i)=>ages[i]>=120000)
+    .map(r=>({...r,kind:"escalation",sid:null,id:"email"+r.id}));
+  const db = {
+    rpc(name,args){
+      assert.equal(name,"claim_notification_outbox");
+      claims.push(args.p_limit);
+      return {data:claims.length===1 ? first : due.slice(0,args.p_limit)};
+    },
+    from(table){
+      const filters = {};
+      let patch;
+      return {
+        select(){return this;}, eq(k,v){filters[k]=v;return this;},
+        update(v){patch=v;return this;},
+        single(){
+          if(table==="companies") return {data:{is_demo:false}};
+          if(table==="jobs") return {data:{status:"new",urgency:"emergency"}};
+          assert.equal(table,"notification_outbox");
+          if(filters.id==="lost") return {data:null};
+          saved.push(patch.status);
+          return {data:{id:filters.id}};
+        }
+      };
+    }
+  };
+  const run = load("lib/notification-outbox", {
+    supabaseAdmin:()=>db,
+    trackedSms:async (to,body,sid)=>{
+      assert.ok(sid && !to && !body);
+      return {sid,status:"queued"};
+    },
+    escalateEmergency:async id=>emails.push(id)
+  },"processNotificationOutbox");
+  return {run,claims,emails,saved};
+}
+
+test("overdue dispatch polls claim multiple emergency emails in one bounded follow-up", async()=>{
+  const f=emergencyBatch([150000,180000,1000]);
+  assert.deepEqual(await f.run(),{accepted:3,emailed:2});
+  assert.deepEqual(f.claims,[25,2]);
+  assert.deepEqual(f.emails.sort(),["job0","job1"]);
+});
+
+test("a lost owner lease still surfaces an error after processing the dispatch escalation",async()=>{
+  const f=emergencyBatch([150000],true);
+  await assert.rejects(f.run(),/Notification processing incomplete/);
+  assert.deepEqual(f.claims,[25,1]);
+  assert.deepEqual(f.emails,["job0"]);
+  assert.deepEqual(f.saved,["accepted","emailed"]);
+});
+
+test("fresh unconfirmed dispatch does not request a premature escalation",async()=>{
+  const f=emergencyBatch([1000]);
+  assert.deepEqual(await f.run(),{accepted:1});
+  assert.deepEqual(f.claims,[25]);
+  assert.deepEqual(f.emails,[]);
+});

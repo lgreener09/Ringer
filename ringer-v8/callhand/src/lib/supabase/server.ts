@@ -65,20 +65,26 @@ export async function requireCompany(): Promise<{ company: CurrentCompany; userI
   const { data: auth } = await supabase.auth.getUser();
   if (!auth.user) redirect("/login");
 
-  const { data: membership } = await supabase
+  // Only a successful empty membership lookup should start onboarding.
+  const unavailable = "/onboarding?error=shop-unavailable";
+  const membershipResult = await Promise.resolve(supabase
     .from("company_members")
     .select("company_id,role")
     .eq("user_id", auth.user.id)
     .order("created_at").order("company_id").limit(1)
-    .maybeSingle();
-  if (!membership) redirect("/onboarding");
+    .maybeSingle()).catch(() => null);
+  if (!membershipResult || membershipResult.error) redirect(unavailable);
+  const membership = membershipResult.data;
+  if (membership === null) redirect("/onboarding");
+  if (!membership?.company_id) redirect(unavailable);
 
-  const { data: company, error } = await supabase
+  const shopResult = await Promise.resolve(supabase
     .from("companies")
     .select("*")
     .eq("id", membership.company_id)
-    .single();
-  if (error || !company) redirect("/onboarding");
+    .single()).catch(() => null);
+  if (!shopResult || shopResult.error || shopResult.data?.id !== membership.company_id) redirect(unavailable);
+  const company = shopResult.data;
 
   return { company: company as CurrentCompany, userId: auth.user.id, role: membership.role };
 }
