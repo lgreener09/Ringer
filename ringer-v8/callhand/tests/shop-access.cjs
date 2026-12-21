@@ -115,3 +115,57 @@ test("a failed setup client opens recovery without exposing the provider error",
     ()=>[{id:"plumbing"}],phone=>phone,redirect,async()=>{throw Error("private")});
   await assert.rejects(create(form),e=>e.message==="/onboarding?error=shop-unavailable");
 });
+
+function setupFixture(response) {
+  const source=file=>stripTypeScriptTypes(fs.readFileSync("src/lib/"+file+".ts","utf8"))
+    .replace(/^import .*$/gm,"").replace(/export /g,"");
+  const getPlan=Function(source("plans")+"\nreturn getPlan")();
+  const requests=[];
+  const db={from(table){requests.push(table);return this},select(fields,opts){requests.push([fields,opts]);return this},
+    eq(k,v){requests.push([k,v]);if(response instanceof Error)throw response;return response}};
+  const {setupSteps,emailSetup}=Function("getPlan","supabaseServer",source("dashboard/data")+
+    "\nreturn {setupSteps,emailSetup}")(getPlan,async()=>db);
+  const company={id:"fixture",plan:"pro",ai_phone_number:"+14165550142",business_hours:{mon:["08:00","17:00"]}};
+  return {requests,setupSteps,emailSetup,company};
+}
+test("starter setup skips unavailable email and crew features without an extra query",async()=>{
+  const {company,setupSteps,emailSetup,requests}=setupFixture();
+  company.plan="starter";
+  const email=await emailSetup({company});
+  assert.deepEqual(requests,[]);
+  const steps=setupSteps(company,[],[],email);
+  assert.equal(steps.length,4);
+  assert.ok(!steps.some(s=>/crew|email/i.test(s.label)));
+});
+test("a partial call record does not verify forwarding and a missing number keeps the setup step open",()=>{
+  const {company,setupSteps}=setupFixture();
+  const report=(calls)=>setupSteps(company,calls,[],false).find(s=>s.label==="Receive a call report");
+  assert.equal(report([{job_id:"job"}]).done,false);
+  assert.equal(report([{duration_seconds:30}]).done,true);
+  assert.equal(report([{ended_reason:"customer-ended-call"}]).done,true);
+  company.ai_phone_number=" ";
+  assert.equal(report([{duration_seconds:30}]).done,false);
+  assert.equal(report([]).href,"/dashboard/settings#phone");
+});
+test("email setup uses scoped history even after the reply queue clears and distinguishes outages",async()=>{
+  for(const [response,expected] of [[{count:1},true],[{count:0},false],[{count:null},null],
+      [{count:1,error:true},null],[new Error("offline"),null]]){
+    const {company,setupSteps,emailSetup,requests}=setupFixture(response);
+    const email=await emailSetup({company});
+    assert.equal(email,expected);
+    assert.deepEqual(requests,["email_threads",["id",{count:"exact",head:true}],["company_id","fixture"]]);
+    const step=setupSteps(company,[],[],email).find(s=>/email/i.test(s.label));
+    assert.equal(step.done,expected===true);
+    assert.equal(step.label.includes("unavailable"),expected===null);
+  }
+});
+test("inactive crew, blank shop details and reversed hours keep setup open",()=>{
+  const {company,setupSteps}=setupFixture();
+  company.services_offered=" ";
+  company.business_hours.mon=["17:00","08:00"];
+  const steps=setupSteps(company,[],[{active:false}],false);
+  assert.deepEqual(steps.slice(0,3).map(s=>s.done),[false,false,false]);
+  company.services_offered="Plumbing";
+  company.business_hours.mon=["08:00","17:00"];
+  assert.ok(setupSteps(company,[],[{active:true}],true).slice(0,3).every(s=>s.done));
+});

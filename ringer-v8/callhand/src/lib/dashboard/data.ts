@@ -254,21 +254,62 @@ export interface Overview {
   week: { calls: number; afterHours: number; booked: number; emergencies: number };
 }
 
+// A cleared inbox can still have a history. Only request a count for the active shop.
+async function emailSetup(ctx: Ctx): Promise<boolean | null> {
+  if (!getPlan(ctx.company.plan).features.email) return false;
+  if (ctx.preview) return true;
+  try {
+    const db = await supabaseServer();
+    const { count, error } = await db.from("email_threads")
+      .select("id", { count: "exact", head: true }).eq("company_id", ctx.company.id);
+    if (error || typeof count !== "number" || !Number.isSafeInteger(count) || count < 0) return null;
+    return count > 0;
+  } catch {
+    return null;
+  }
+}
+
+function setupSteps(c: Company, calls: Call[], workers: WorkerRef[], email: boolean | null): Overview["setup"] {
+  const features = getPlan(c.plan).features;
+  const hasLine = !!c.ai_phone_number?.trim();
+  const hasHours = Object.values(c.business_hours ?? {}).some(hours =>
+    hours && /^([01]\d|2[0-3]):[0-5]\d$/.test(hours[0]) &&
+    /^([01]\d|2[0-3]):[0-5]\d$/.test(hours[1]) && hours[0] < hours[1]);
+  const steps = [
+    { label: "Add your business hours", done: hasHours, href: "/dashboard/settings#hours" },
+    { label: "Fill in your shop profile", done: !!(c.services_offered?.trim() || c.pricing_policy?.trim()), href: "/dashboard/profile" },
+  ];
+  if (features.jobCardsToCrew) {
+    steps.push({ label: "Add an active crew member", done: workers.some(w => w.active), href: "/dashboard/crew" });
+  }
+  steps.push(
+    { label: "Get your Ringer number", done: hasLine, href: "/dashboard/settings#phone" },
+    { label: "Receive a call report", done: hasLine && calls.some(call =>
+      !!call.ended_reason?.trim() || (typeof call.duration_seconds === "number" && call.duration_seconds > 0)),
+      href: hasLine ? "/dashboard/calls" : "/dashboard/settings#phone" },
+  );
+  if (features.email) steps.push({
+    label: email === null ? "Email status unavailable. Check your inbox" : "Receive your first email thread",
+    done: email === true, href: email === null ? "/dashboard/inbox" : "/dashboard/settings#email",
+  });
+  return steps;
+}
+
 export async function getOverview(ctx: Ctx): Promise<Overview> {
   const [start, end] = todayRange(ctx.company.timezone);
   const inToday = (iso: string | null) => !!iso && new Date(iso) >= start && new Date(iso) < end;
 
-  const [openJobs, todaysJobs, calls, threads, workers, usage] = await Promise.all([
+  const [openJobs, todaysJobs, calls, threads, workers, usage, email] = await Promise.all([
     listJobs(ctx, "open"),
     listJobs(ctx, "today"),
     listCalls(ctx, "all"),
     listThreads(ctx, "attention"),
     listWorkers(ctx, false),
     getUsage(ctx),
+    emailSetup(ctx),
   ]);
 
   const c = ctx.company;
-  const hasHours = Object.values(c.business_hours ?? {}).some(Boolean);
   const weekAgo = Date.now() - 7 * 24 * 3600_000;
   const weekCalls = calls.filter((k) => new Date(k.created_at).getTime() >= weekAgo);
   const allJobs = ctx.preview ? previewData().jobs : [...openJobs, ...(await listJobs(ctx, "done"))];
@@ -288,14 +329,7 @@ export async function getOverview(ctx: Ctx): Promise<Overview> {
     emailsNeedingReply: threads,
     todaysJobs: todaysJobs.filter((j) => j.status !== "cancelled"),
     usage,
-    setup: [
-      { label: "Add your business hours", done: hasHours, href: "/dashboard/settings#hours" },
-      { label: "Fill in your shop profile", done: !!(c.services_offered || c.pricing_policy), href: "/dashboard/profile" },
-      { label: "Add your crew", done: workers.length > 0, href: "/dashboard/crew" },
-      { label: "Get your Ringer number", done: !!c.ai_phone_number, href: "/dashboard/settings#phone" },
-      { label: "Turn on call forwarding", done: calls.length > 0, href: "/dashboard/settings#phone" },
-      { label: "Forward your business email", done: threads.length > 0 || ctx.preview, href: "/dashboard/settings#email" },
-    ],
+    setup: setupSteps(c, calls, workers, email),
   };
 }
 

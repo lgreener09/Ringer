@@ -110,6 +110,7 @@ export default async function Overview() {
                 <h2>Finish setting up</h2>
                 <span className="muted">{o.setup.length - setupLeft} of {o.setup.length}</span>
               </div>
+              <p className="muted">A call report shows that Ringer received a call. Check forwarding separately from another phone before relying on it.</p>
               <ul className="checklist">
                 {o.setup.map((s) => (
                   <li key={s.label}>
