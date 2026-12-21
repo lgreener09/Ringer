@@ -266,3 +266,23 @@ test("voice search checks real Toronto slots and avoids the occupied requested h
   assert.doesNotMatch(blocked,/11:00 AM/);
   assert.match(await ask("15:00"),/Requested opening found.*3:00 PM/);
 });
+
+test("shops without visit management receive explicit change guidance and no lookup tool",()=>{
+  const {buildAssistant}=load("voice/assistant",{
+    getTradePack:()=>({label:"Plumbing"}),getPlan:()=>({features:{booking:true}}),
+    packToPrompt:()=>"",profileToPrompt:()=>"",shopCalendar,envOr:(_,fallback)=>fallback,
+    returningInstructions:"Verified flow",returningTool:{function:{name:"manage_visit"}}
+  },"buildAssistant");
+  for(const [is_demo,callerNumber,throttled,enabled] of [
+    [false,caller,false,false],[true,undefined,false,false],[true,caller,true,false],[true,caller,false,true]
+  ]){
+    const {model}=buildAssistant({...shop,name:"Fixture",is_demo},{callerNumber,throttled});
+    const instructions=model.messages[0].content;
+    assert.equal(model.tools.some(t=>t.function?.name==="manage_visit"),enabled);
+    if(!enabled)assert.match(instructions,/Do not create a duplicate booking/);
+    else assert.match(instructions,/Verified flow/);
+    const search=model.tools.find(t=>t.function?.name==="check_availability");
+    if(!throttled)assert.equal(search.function.parameters.properties.local_time.type,"string");
+    else assert.equal(search,undefined);
+  }
+});
