@@ -128,12 +128,60 @@ test("phone preview fits six widths through setup, recovery and completion",{ski
   t.after(()=>fs.rmSync(dir,{recursive:true,force:true}));
   const check=step(ready,"continue");
   const states=[initial,{...ready,carrier:"rogers"},step(step(initial,"scenario","lost"),"start"),check,step(check,"voicemail"),step(check,"test")];
+  const fallback=step(step(initial,"scenario","unavailable"),"start");
+  states.push(fallback,step(fallback,"switch"),step(step(initial,"scenario","blocked"),"start"));
   const views=states.map(s=>screen(s).html).join("");
   const srcdoc=("<!doctype html><style>"+fs.readFileSync("src/app/globals.css","utf8")+"</style><main class='content'>"+views+"</main>").replaceAll("&","&amp;").replaceAll('"',"&quot;");
   const widths=[320,375,390,430,768,1280];
   const file=path.join(dir,"index.html");
   fs.writeFileSync(file,'<!doctype html>'+widths.map(w=>'<iframe width="'+w+'" height="1100" srcdoc="'+srcdoc+'"></iframe>').join("")+
-    '<script>window.onload=()=>{document.body.dataset.results=[...document.querySelectorAll("iframe")].map(f=>{const d=f.contentDocument;if(d.querySelectorAll("progress").length!==6)return "missing";if([...d.querySelectorAll("button,select")].some(e=>e.getBoundingClientRect().height<44))return "target";return [d.documentElement,...d.querySelectorAll(".card,button")].some(e=>e.scrollWidth>e.clientWidth)?f.width:"ok"}).join(",")}</script>');
+    '<script>window.onload=()=>{document.body.dataset.results=[...document.querySelectorAll("iframe")].map(f=>{const d=f.contentDocument;if(d.querySelectorAll("progress").length!==9)return "missing";if([...d.querySelectorAll("button,select")].some(e=>e.getBoundingClientRect().height<44))return "target";return [d.documentElement,...d.querySelectorAll(".card,button")].some(e=>e.scrollWidth>e.clientWidth)?f.width:"ok"}).join(",")}</script>');
   const html=execFileSync(chrome,["--headless","--disable-gpu","--disable-background-networking","--user-data-dir="+path.join(dir,"profile"),"--dump-dom",pathToFileURL(file).href],{encoding:"utf8",timeout:30000,maxBuffer:4000000,stdio:["ignore","pipe","pipe"]});
   assert.equal(html.match(/data-results="([^"]+)"/)?.[1],widths.map(()=>"ok").join(","));
+});
+
+for(const provider of ["twilio","telnyx"]){
+  test(provider+" can offer an approved alternative only before ordering",()=>{
+    const selected=step(initial,"provider",provider);
+    const offer=step(step(selected,"scenario","unavailable"),"start");
+    assert.equal(offer.phase,"alternate");
+    assert.equal(offer.receipt,undefined);
+    const other=provider==="twilio"?"telnyx":"twilio";
+    const assigned=screen(offer).click("Simulate setup with "+model.providers[other]);
+    assert.equal(assigned.receipt.provider,other);
+    assert.equal(assigned.assistant.line,other==="twilio"?demo.line:"+14165550143");
+    assert.equal(step(assigned,"switch"),assigned);
+    const done=step(step(assigned,"continue"),"test");
+    assert.equal(done.phase,"passed");
+    const changed=step(done,"change");
+    assert.equal(step(changed,"provider",provider),changed);
+    assert.equal(step(changed,"start").receipt,assigned.receipt);
+    assert.equal(step(done,"reset"),initial);
+  });
+  test(provider+" never switches on approval delays, lost replies or assistant errors",()=>{
+    for(const scenario of ["pending","lost","offline","blocked"]){
+      const s=step(step(step(initial,"provider",provider),"scenario",scenario),"start");
+      assert.equal(step(s,"switch"),s);
+      assert.equal(step(s,"provider",model.alternate(provider)),s);
+      assert.equal(step(s,"start"),s);
+      if(scenario==="blocked"){
+        assert.equal(step(s,"recover"),s);
+        assert.equal(s.receipt,undefined);
+        assert.doesNotMatch(screen(s).html,/Simulate setup with/);
+      }else{
+        assert.equal(step(s,"recover").receipt.provider,provider);
+      }
+    }
+  });
+}
+test("another provider's receipt or greeting cannot verify a demo route",()=>{
+  const other=step(step(initial,"provider","telnyx"),"start");
+  const check=step(ready,"continue");
+  for(const key of ["receipt","assistant"]){
+    assert.equal(step({...check,[key]:{...check[key],provider:"telnyx"}},"test").phase,"failed");
+  }
+  const unresolved=step({...initial,phase:"reconcile",receipt:other.receipt},"recover");
+  assert.equal(unresolved.phase,"reconcile");
+  assert.equal(unresolved.assistant,undefined);
+  assert.equal(step(initial,"provider","unknown"),initial);
 });

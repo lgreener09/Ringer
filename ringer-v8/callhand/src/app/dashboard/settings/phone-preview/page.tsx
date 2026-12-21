@@ -1,7 +1,7 @@
 "use client";
 
 import { useReducer } from "react";
-import { advance, initial, demo, modes, carriers, scenarios } from "@/lib/phone-rehearsal";
+import { advance, initial, demo, modes, carriers, scenarios, providers, alternate } from "@/lib/phone-rehearsal";
 
 const guidance = {
   other: "Ask your provider which forwarding rules your business line supports and how to restore its original routing.",
@@ -20,22 +20,26 @@ export default function PhonePreview() {
   const [s, send] = useReducer(advance, initial);
   const { phase } = s;
   const issue = phase === "pending" || phase === "reconcile" || phase === "offline" ? issues[phase] : null;
+  const provider = providers[s.provider];
+  const backup = providers[alternate(s.provider)];
   const done = phase === "passed";
-  const step = phase === "choose" ? 1 : issue ? 2 : phase === "guide" ? 3 : 4;
+  const step = phase === "choose" ? 1 : issue || phase === "alternate" || phase === "blocked" ? 2 : phase === "guide" ? 3 : 4;
   const title = ["Choose how calls arrive", "Connect the demo line", "Review the route", "Check the greeting"][step - 1];
-  const action = (type: "start" | "recover" | "change" | "continue" | "test" | "voicemail" | "reset", label: string, secondary = false) =>
+  const action = (type: "switch" | "start" | "recover" | "change" | "continue" | "test" | "voicemail" | "reset", label: string, secondary = false) =>
     <button type="button" style={touch} className={secondary ? "btn secondary" : "btn"} onClick={() => send({ type })}>{label}</button>;
   return (
     <div className="stack-lg" style={{ maxWidth: 640, overflowWrap: "anywhere" }}>
       <a href="/dashboard/settings#phone">← Phone settings</a>
-      <h1>Phone setup preview</h1>
+      <h1>RINGER Connect</h1>
       <p className="alert-box info">Simulation only · {demo.shop}. No purchases, calls or changes to your line. Leave this page to discard the rehearsal.</p>
       <section className="card stack">
         <div role="status" aria-live="polite">
           <span className="muted">{done ? "Simulation complete" : "Step " + step + " of 4"}</span>
           <progress aria-label="Setup progress" style={{ display: "block", width: "100%", accentColor: "var(--brand)" }} value={done ? 4 : step - 1} max={4}/>
           <h2>{done ? "Demo greeting verified" : title}</h2>
-          {issue && <p>{issue[0]}</p>}
+          {issue && <p>{provider} · {issue[0]}</p>}
+          {phase === "alternate" && <p>{provider} has no local numbers in this example. No order was placed. {backup} is approved in this scenario and can supply a new number.</p>}
+          {phase === "blocked" && <p>No provider is eligible in this simulation. Keep your existing line and wait for approval.</p>}
           {phase === "failed" && <p className="alert-box err">The demo call did not reach the expected assistant. Check the destination and voicemail rules before retrying.</p>}
         </div>
         {phase === "choose" ? <>
@@ -50,14 +54,20 @@ export default function PhonePreview() {
             </select>
           </>}
           {!s.receipt && <>
+            <label htmlFor="provider">Simulated RINGER provider</label>
+            <select id="provider" style={touch} value={s.provider} onChange={e => send({ type: "provider", value: e.target.value as keyof typeof providers })}>
+              {Object.entries(providers).map(([key, label]) => <option key={key} value={key}>{label}</option>)}
+            </select>
             <label htmlFor="scenario">Simulation scenario</label>
             <select id="scenario" style={touch} value={s.scenario} onChange={e => send({ type: "scenario", value: e.target.value as keyof typeof scenarios })}>
               {Object.entries(scenarios).map(([key, label]) => <option key={key} value={key}>{label}</option>)}
             </select>
           </>}
-          <div>{action("start", s.receipt ? "Reuse demo line" : "Simulate Twilio and Vapi setup")}</div>
-        </> : issue ? action("recover", issue[1]) : <>
-          <p><strong>{modes[s.mode]}</strong><br/>Sample line · {s.assistant?.line} · Do not dial</p>
+          <div>{action("start", s.receipt ? "Reuse demo line" : "Simulate " + provider + " and Vapi setup")}</div>
+        </> : phase === "alternate" ? action("switch", "Simulate setup with " + backup)
+          : phase === "blocked" ? <p className="muted">Reset the preview to try another scenario.</p>
+          : issue ? action("recover", issue[1]) : <>
+          <p><strong>{modes[s.mode]}</strong><br/>{provider} sample line · {s.assistant?.line} · Do not dial</p>
           {phase === "guide" && <>
             {s.mode === "direct" ? <p>Customers would dial the new line directly. Existing calls stay on your old line. Only publish a real number after verifying it.</p> : <>
               <p>Keep your public number and website unchanged. In a live setup, ask your carrier to forward {s.mode === "all" ? "every call immediately, without ringing your phone" : "busy and unanswered calls after your phone rings"} to your assigned RINGER line.</p>
