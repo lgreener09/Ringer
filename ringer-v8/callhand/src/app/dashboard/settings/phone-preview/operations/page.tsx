@@ -1,0 +1,77 @@
+"use client";
+
+import { useReducer } from "react";
+import { directory, health, history, newDesk, operate, route, sampleRates, totals } from "@/lib/connect-preview";
+import { providers } from "@/lib/phone-rehearsal";
+
+const money = (cents: number) => "$" + (cents / 100).toFixed(2);
+const touch = { minHeight: 44, whiteSpace: "normal" } as const;
+
+export default function Operations() {
+  const [desk, send] = useReducer(operate, undefined, newDesk);
+  const lines = directory(desk);
+  const rows = history(desk);
+  const cost = totals(desk);
+  return (
+    <main className="stack-lg" style={{ maxWidth: 820, overflowWrap: "anywhere" }}>
+      <a href="/dashboard/settings/phone-preview">← Phone setup preview</a>
+      <div className="stack">
+        <h1>RINGER Connect</h1>
+        <p className="alert-box info">Simulation only · {desk.shop}. Both numbers are fictional. Nothing here contacts a carrier, places a call or changes your account.</p>
+      </div>
+      <section className="card stack">
+        <h2>Line health</h2>
+        <p className="muted">Demo clock · {desk.minute} min. Checks expire after five minutes. Try an outage, then test each line. Calls stay on the number dialled.</p>
+        <button className="btn secondary" style={touch} onClick={()=>send({type:"advance"})}>Advance 5 minutes</button>
+        <div className="grid-2">
+          {lines.map(line=>{
+            const provider = line.provider;
+            const rate = sampleRates[provider];
+            const status = health(desk,provider);
+            const probe = desk.probes[provider];
+            return <section className="card stack" key={line.number} style={{ minWidth: 0 }}>
+              <h3>{providers[provider]}</h3>
+              <p>{line.number} · {line.enabled ? "Enabled" : "Paused"}</p>
+              <p className={"alert-box "+(status==="Healthy"?"ok":"err")} role="status">
+                {status} · {probe ? "Checked at minute "+probe.minute : "No check"}
+              </p>
+              <div className="row">
+                <button className="btn secondary" style={touch} onClick={()=>send({type:"probe",provider,up:false})}>Simulate outage</button>
+                <button className="btn secondary" style={touch} onClick={()=>send({type:"probe",provider,up:true})}>Simulate healthy check</button>
+              </div>
+              <p><strong>Route</strong> · {route(desk,line)==="Connected" ? "Ready for the shop assistant" : route(desk,line)}</p>
+              <p className="muted">{money(rate.line)}/month + {money(rate.minute)}/min CAD</p>
+              <div className="row">
+                <button className="btn" style={touch} onClick={()=>send({type:"attempt",event:{
+                  provider,number:line.number,seconds:150,id:"demo-"+desk.entries.length
+                }})}>Test 2 min 30 sec</button>
+                <button className="btn secondary" style={touch} onClick={()=>send({type:"toggle",number:line.number})}>{line.enabled?"Pause line":"Resume line"}</button>
+              </div>
+            </section>;
+          })}
+        </div>
+      </section>
+      <section className="card stack">
+        <h2>Sample monthly costs</h2>
+        <div role="status" className="stack">
+          <div className="spread"><span>Line rentals</span><strong>{money(cost.fixed)}</strong></div>
+          <div className="spread"><span>Usage · {cost.minutes} billed min</span><strong>{money(cost.usage)}</strong></div>
+          <div className="spread"><strong>Estimated total</strong><strong>{money(cost.total)} CAD</strong></div>
+        </div>
+        <p className="muted">Illustrative rates only. Each connected call rounds up to a full minute. Paused lines retain rental fees. Excludes AI, messaging and taxes.</p>
+      </section>
+      <section className="card stack">
+        <h2>Recent tests</h2>
+        <div aria-live="polite">
+          {!rows.length && <p>No tests yet. Choose a line above.</p>}
+          {rows.slice(0,5).map(row=><div className="spread" key={row.provider+row.id} style={{paddingBlock:8}}>
+            <span>{providers[row.provider]} · {row.outcome}</span>
+            <span>{row.minutes} min · {money(row.cents)}</span>
+          </div>)}
+        </div>
+        <p className="muted">Showing the latest five. Totals include all {rows.length} tests in this session.</p>
+        <button className="btn secondary" style={touch} onClick={()=>send({type:"reset"})}>Reset simulation</button>
+      </section>
+    </main>
+  );
+}

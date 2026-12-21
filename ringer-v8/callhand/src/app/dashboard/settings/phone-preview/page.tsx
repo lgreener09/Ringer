@@ -85,6 +85,11 @@ export default function PhonePreview() {
           <div>{action("change", "Change routing", true)}</div>
         </>}
       </section>
+      <section className="card stack">
+        <h2>Try two demo lines</h2>
+        <p>Open a separate simulation to test provider outages, pause lines and compare sample costs.</p>
+        <a className="btn secondary" style={touch} href="/dashboard/settings/phone-preview/operations">Open line controls</a>
+      </section>
       {action("reset", "Reset preview", true)}
     </div>
   );
