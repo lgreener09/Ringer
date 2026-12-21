@@ -26,7 +26,7 @@ function fixture(options = {}) {
         async single(){
           if(table==="notification_outbox"){
             assert.deepEqual(filters,{company_id:"shop",id:"row",lease:"token",status:"sending"});
-            return {data:options.lost?null:{id:"row"}};
+            return {data:options.lost?null:{id:options.savedId??"row"}};
           }
           if(table===options.rejectLookup) throw Error("offline");
           if(table==="companies") return {data:{oncall_phone:"primary",owner_phone:"owner",is_demo:options.demo}};
@@ -128,4 +128,17 @@ test("rejected emergency lookups release the lease with bounded retries before a
       assert.ok(Date.parse(f.writes[0].next_attempt_at)>Date.now());
     }
   }
+});
+
+test("a stale escalation cannot email after the job loses emergency status",async()=>{
+  for(const job of [{urgency:"routine"},{status:"cancelled"},{status:"done"}]){
+    const f=fixture({item:{kind:"escalation"},job});
+    assert.deepEqual(await f.run(),{skipped:1});
+    assert.deepEqual([f.calls,f.mail],[[],[]]);
+  }
+});
+test("an outbox response for another row cannot confirm delivery",async()=>{
+  const f=fixture({item:{sid:"SM1"},status:"delivered",savedId:"different"});
+  await assert.rejects(f.run(),/processing incomplete/);
+  assert.deepEqual(f.calls,[["","","SM1"]]);
 });

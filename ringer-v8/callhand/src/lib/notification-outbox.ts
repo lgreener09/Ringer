@@ -40,6 +40,7 @@ async function deliver(item: Alert) {
     };
     if (c.is_demo || ["done","cancelled"].includes(j.status)) return skipped;
     if (item.kind === "escalation") {
+      if (!item.emergency || j.urgency !== "emergency") return skipped;
       try {
         await escalateEmergency(item.job_id);
         return { ...skipped, status: "emailed" };
@@ -97,7 +98,7 @@ export async function processNotificationOutbox(limit = 25, company?: string, jo
         ...patch, lease: null, next_attempt_at: new Date(Date.now() + delay * 1000).toISOString(),
       }).eq("company_id", item.company_id).eq("id", item.id).eq("lease", item.lease)
         .eq("status", "sending").select("id").single();
-      if (saved.error || !saved.data) throw Error("Lost notification lease");
+      if (saved.error || saved.data?.id !== item.id) throw Error("Lost notification lease");
       totals[patch.status] = (totals[patch.status] ?? 0) + 1;
       // Mirror the database escalation trigger only after our lease update succeeded.
       if (item.emergency && item.kind === "dispatch" &&

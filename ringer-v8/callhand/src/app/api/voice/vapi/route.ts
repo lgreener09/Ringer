@@ -41,7 +41,8 @@ type VapiMessage = {
 async function companyForCall(msg: VapiMessage): Promise<CompanyRow | null> {
   const number = msg.phoneNumber?.number ?? msg.call?.phoneNumber?.number;
   if (!number) return null;
-  const { data } = await supabaseAdmin().from("companies").select("*").eq("ai_phone_number", number).maybeSingle();
+  const { data, error } = await supabaseAdmin().from("companies").select("*").eq("ai_phone_number", number).maybeSingle();
+  if (error || data === undefined || (data !== null && !data.id)) throw Error("Shop lookup unavailable");
   return (data as CompanyRow) ?? null;
 }
 
@@ -93,7 +94,12 @@ export async function POST(req: Request) {
   } catch {
     return NextResponse.json({ error: "invalid JSON" }, { status: 400 });
   }
-  const company = await companyForCall(msg);
+  let company: CompanyRow | null;
+  try {
+    company = await companyForCall(msg);
+  } catch {
+    return NextResponse.json({ error: "routing unavailable" }, { status: 503 });
+  }
   if (!company) {
     console.error("No company for called number");
     return NextResponse.json({ error: "unknown number" }, { status: 404 });
@@ -180,13 +186,22 @@ export async function POST(req: Request) {
       const ownPhones = [company.owner_phone, company.oncall_phone].map(phoneKey);
       if (!company.is_demo && caller && !ownPhones.includes(caller) &&
           reason === "customer-ended-call" && duration !== null && duration < 90) {
-        const { data: row, error: lookupError } = await supabaseAdmin()
-          .from("calls")
-          .select("job_id")
-          .eq("company_id", company.id)
-          .eq("vapi_call_id", msg.call?.id ?? "")
-          .maybeSingle();
-        if (!lookupError && row && !row.job_id) await sendCustomerText(company, "missed_call", null, caller);
+        try {
+          const { data: row, error: lookupError } = await supabaseAdmin()
+            .from("calls")
+            .select("job_id")
+            .eq("company_id", company.id)
+            .eq("vapi_call_id", msg.call.id)
+            .maybeSingle();
+          if (!lookupError && row?.job_id === null) {
+            await sendCustomerText(company, "missed_call", null, caller);
+          } else if (lookupError || !row?.job_id) {
+            console.error("Missed-call link unavailable", company.id);
+          }
+        } catch {
+          // An optional follow-up must not trigger replay of an already saved report.
+          console.error("Missed-call follow-up unavailable", company.id);
+        }
       }
       // Usage alerts (80/100/150%) and Stripe overage reporting.
       await afterCallUsage(company);

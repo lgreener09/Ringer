@@ -9,7 +9,7 @@ function load(path, scope, name) {
   return Function(...Object.keys(scope), source + "\nreturn " + name)(...Object.values(scope));
 }
 
-function reports({watchError = false, linked = false} = {}) {
+function reports({watchError = false, linked = false, routing, link, unavailable} = {}) {
   const row = {}, followups = [], usage = [];
   const shop = {id:"fixture", owner_phone:"(416) 555-0123", oncall_phone:"4165550124"};
   const db = { from(table) {
@@ -18,10 +18,11 @@ function reports({watchError = false, linked = false} = {}) {
       select(){ return this; },
       eq(k,v){ filters[k]=v; return this; },
       maybeSingle(){
-        if(table === "companies") return {data:shop};
+        if(table === unavailable) throw Error("offline");
+        if(table === "companies") return routing ?? {data:shop};
         assert.equal(table,"calls");
         assert.deepEqual(filters,{company_id:shop.id,vapi_call_id:"call"});
-        return {data:{job_id:linked ? "linked" : null}};
+        return link ?? {data:{job_id:linked ? "linked" : null}};
       },
       upsert(values){
         if(table === "call_watch") return {error:watchError};
@@ -35,7 +36,10 @@ function reports({watchError = false, linked = false} = {}) {
     phoneKey:load("lib/voice/identity", {}, "phoneKey"),
     process:{env:{VAPI_SERVER_SECRET:"fixture"}}, supabaseAdmin:()=>db,
     NextResponse:{json:(_,opts)=>opts?.status ?? 200}, console:{error(){}},
-    sendCustomerText:async (_,kind,job,caller)=>followups.push([kind,caller]),
+    sendCustomerText:async (_,kind,job,caller)=>{
+      followups.push([kind,caller]);
+      if(unavailable==="provider") throw Error("unknown delivery");
+    },
     afterCallUsage:async ()=>usage.push(true)
   }, "POST");
   function report(fields, number) {
@@ -169,5 +173,23 @@ test("missed call cooldown requires a confirmed zero for the same shop and numbe
     const allowed=history.count===0 && !history.error;
     assert.equal(ok,allowed);
     assert.deepEqual(effects,allowed?["insert","stub"]:[]);
+  }
+});
+
+test("routing outages request retry while a confirmed unknown line returns 404",async()=>{
+  for(const opts of [{routing:{error:true}},{routing:{}},{routing:{data:{}}},{unavailable:"companies"},{routing:{data:null}}]){
+    const f=reports(opts);
+    assert.equal(await f.report(short,caller),opts.routing?.data===null?404:503);
+    assert.deepEqual([f.row,f.followups,f.usage],[{},[],[]]);
+  }
+});
+test("incomplete job links suppress optional follow-up without replaying a saved call",async()=>{
+  for(const opts of [{link:{data:{}}},{link:{data:null}},{link:{data:{job_id:""}}},
+      {link:{error:true,data:{job_id:null}}},{unavailable:"calls"},{unavailable:"provider"}]){
+    const f=reports(opts);
+    assert.equal(await f.report(short,caller),200);
+    assert.deepEqual(f.followups,opts.unavailable==="provider"?[["missed_call",caller]]:[]);
+    assert.deepEqual(f.usage,[true]);
+    assert.equal(f.row.vapi_call_id,"call");
   }
 });
