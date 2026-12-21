@@ -243,3 +243,61 @@ test("review actions refresh only after confirmation for the selected shop and c
     assert.deepEqual(filters,[["company_id","shop"],["id","call"]]);
   }
 });
+
+function dashboardMove(options={}) {
+  const job={status:"scheduled",job_type:"tap",scheduled_start:"2099-01-12T15:00:00Z",
+    scheduled_end:"2099-01-12T16:30:00Z",...options.job};
+  const writes=[], texts=[], bounds=[];
+  const server={from(){
+    let patch;
+    const filters={};
+    return {
+      select(){return this}, eq(k,v){filters[k]=v;return this},is(k,v){filters[k]=v;return this},
+      update(values){patch=values;return this},
+      maybeSingle(){
+        assert.equal(filters.company_id,"shop");
+        assert.equal(filters.id,"job");
+        if(!patch)return {data:{...job},error:options.readError};
+        if(options.race)job.scheduled_end="2099-01-12T17:00:00Z";
+        if(Object.entries(filters).some(([k,v])=>k in job && job[k]!==v))return {data:null};
+        writes.push(patch);
+        Object.assign(job,patch);
+        return {data:{id:"job"}};
+      }
+    };
+  }};
+  const calendar={from(){return this},select(){return this},eq(){return this},neq(){return this},in(){return this},
+    lt(k,end){bounds.push(end);return this},gt(){return "count" in options?{count:options.count}:{count:0}}};
+  const {rescheduleJob}=load("app/dashboard/actions",{
+    ...require("date-fns-tz"),getCtx:()=>({company:{id:"shop",timezone:"America/Toronto"}}),
+    blockInPreview(){},supabaseServer:()=>server,supabaseAdmin:()=>calendar,
+    getTradePack:()=>({}),getJobType:()=>({duration_minutes:60}),redirect:url=>{throw Error(url)},
+    revalidatePath(){},sendCustomerText:async(_,kind)=>texts.push(kind)
+  },"rescheduleJob");
+  const submit=()=>rescheduleJob(new Map([["id","job"],["date","2099-07-01"],["time","10:00"]]));
+  return {submit,writes,texts,bounds};
+}
+
+test("moving a Toronto visit preserves 90 minutes across seasons and repeated saves notify once",async()=>{
+  const f=dashboardMove();
+  await assert.rejects(f.submit(),/saved=1/);
+  await assert.rejects(f.submit(),/saved=1/);
+  assert.deepEqual(f.writes,[{scheduled_start:"2099-07-01T14:00:00.000Z",scheduled_end:"2099-07-01T15:30:00.000Z",status:"scheduled"}]);
+  assert.deepEqual(f.bounds,[f.writes[0].scheduled_end]);
+  assert.deepEqual(f.texts,["confirmation"]);
+});
+
+test("rescheduling stops on concurrent duration edits, unavailable calendars or broken visit intervals",async()=>{
+  for(const opts of [{race:true},{readError:true},{count:undefined},{count:NaN},{count:-1},{count:1},
+      {job:{scheduled_end:null}},{job:{scheduled_end:"2099-01-12T14:00Z"}}]){
+    const f=dashboardMove(opts);
+    await assert.rejects(f.submit(),/error=/);
+    assert.deepEqual([f.writes,f.texts],[[],[]]);
+  }
+});
+test("first scheduling of an unbooked request still uses the trade default",async()=>{
+  const f=dashboardMove({job:{status:"new",scheduled_start:null,scheduled_end:null}});
+  await assert.rejects(f.submit(),/saved=1/);
+  assert.equal(f.writes[0].scheduled_end,"2099-07-01T15:00:00.000Z");
+  assert.equal(f.writes[0].status,"scheduled");
+});

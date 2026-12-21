@@ -154,11 +154,22 @@ export async function rescheduleJob(fd: FormData) {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || !/^\d{2}:\d{2}$/.test(time)) redirect(`${back}?error=Pick a date and time`);
 
   const supabase = await supabaseServer();
-  const { data: job } = await supabase.from("jobs").select("job_type, status, scheduled_start, scheduled_end").eq("company_id", ctx.company.id).eq("id", id).maybeSingle();
+  const { data: job, error: readError } = await supabase.from("jobs").select("job_type, status, scheduled_start, scheduled_end").eq("company_id", ctx.company.id).eq("id", id).maybeSingle();
+  if (readError) redirect(`${back}?error=Could not verify this job. Refresh and retry.`);
   if (!job) redirect("/dashboard/jobs");
   if (job.status === "done" || job.status === "cancelled") redirect(`${back}?error=Reopen the job before changing its time`);
-  const duration = getJobType(getTradePack(ctx.company.trade_pack), job.job_type).duration_minutes;
+  // Preserve elapsed time across changes in job defaults and local UTC offsets.
+  const duration = job.scheduled_start == null && job.scheduled_end == null
+    ? getJobType(getTradePack(ctx.company.trade_pack), job.job_type).duration_minutes
+    : job.scheduled_start && job.scheduled_end
+      ? (Date.parse(job.scheduled_end) - Date.parse(job.scheduled_start)) / 60_000
+      : NaN;
+  if (!Number.isFinite(duration) || duration <= 0) redirect(`${back}?error=Check the existing appointment duration before moving it.`);
   const start = localStart(date, time, ctx.company.timezone, back);
+  if (job.status !== "new" && job.scheduled_start && Date.parse(job.scheduled_start) === +start) {
+    redirect(`${back}?saved=1`);
+  }
+  const end = new Date(+start + duration * 60_000).toISOString();
   // Overlap check that ignores this job itself (it may already sit near that slot).
   const { count, error: availabilityError } = await supabaseAdmin()
     .from("jobs")
@@ -166,27 +177,30 @@ export async function rescheduleJob(fd: FormData) {
     .eq("company_id", ctx.company.id)
     .neq("id", id)
     .in("status", ["scheduled", "dispatched"])
-    .lt("scheduled_start", new Date(start.getTime() + duration * 60_000).toISOString())
+    .lt("scheduled_start", end)
     .gt("scheduled_end", start.toISOString());
-  if (availabilityError || count === null) redirect(`${back}?error=Could not verify availability. Please retry`);
+  if (availabilityError || typeof count !== "number" || !Number.isSafeInteger(count) || count < 0) redirect(`${back}?error=Could not verify availability. Please retry`);
   if (count > 0) redirect(`${back}?error=That time overlaps another job`);
   let update = supabase
     .from("jobs")
     .update({
       scheduled_start: start.toISOString(),
-      scheduled_end: new Date(start.getTime() + duration * 60_000).toISOString(),
+      scheduled_end: end,
       status: job.status === "new" ? "scheduled" : job.status,
     })
     .eq("company_id", ctx.company.id).eq("id", id).eq("status", job.status);
   if (job.scheduled_start) update = update.eq("scheduled_start", job.scheduled_start);
   else update = update.is("scheduled_start", null);
+  update = job.scheduled_end ? update.eq("scheduled_end", job.scheduled_end) : update.is("scheduled_end", null);
   const { data: saved, error: saveError } = await update.select("id").maybeSingle();
   if (saveError?.code === "23P01") redirect(`${back}?error=Time unavailable. Choose another opening.`);
-  if (saveError || !saved) redirect(`${back}?error=Job changed or could not be saved. Refresh and retry.`);
+  if (saveError || saved?.id !== id) redirect(`${back}?error=Job changed or could not be saved. Refresh and retry.`);
   if (!ctx.company.is_demo) {
     try {
       const j = await jobForText(id, ctx.company.id);
-      if (j) await sendCustomerText(ctx.company, "confirmation", j);
+      if (j?.scheduled_start && Date.parse(j.scheduled_start) === +start) {
+        await sendCustomerText(ctx.company, "confirmation", j);
+      }
     } catch {
       console.error("Confirmation failed after reschedule");
     }
