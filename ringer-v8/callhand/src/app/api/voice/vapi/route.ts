@@ -145,8 +145,11 @@ export async function POST(req: Request) {
 
     case "end-of-call-report": {
       if (typeof msg.call?.id !== "string" || !msg.call.id.trim()) return NextResponse.json({error:"missing call id"},{status:400});
-      const transcript = msg.artifact?.transcript ?? msg.transcript ?? null;
-      const summary = msg.analysis?.summary ?? msg.summary ?? null;
+      const firstText = (...values: unknown[]) => values.find(
+        (v): v is string => typeof v === "string" && v.trim().length > 0);
+      const transcript = firstText(msg.artifact?.transcript, msg.transcript);
+      const summary = firstText(msg.analysis?.summary, msg.summary);
+      const recording = firstText(msg.artifact?.recordingUrl, msg.recordingUrl);
       const duration = typeof msg.durationSeconds === "number" &&
         Number.isFinite(msg.durationSeconds) && msg.durationSeconds >= 0
         ? msg.durationSeconds : null;
@@ -160,9 +163,9 @@ export async function POST(req: Request) {
             vapi_call_id: msg.call?.id ?? null,
             // Sparse retries must not clear the fields used by call_review.
             ...(typeof from === "string" && from.trim() ? { from_number: from } : {}),
-            summary,
-            transcript,
-            recording_url: msg.artifact?.recordingUrl ?? msg.recordingUrl ?? null,
+            ...(summary ? { summary } : {}),
+            ...(transcript ? { transcript } : {}),
+            ...(recording ? { recording_url: recording } : {}),
             ...(reason ? { ended_reason: reason } : {}),
             ...(duration !== null ? { duration_seconds: Math.round(duration) } : {}),
           },
@@ -287,6 +290,9 @@ async function runTool(company: CompanyRow, name: string, args: Record<string, s
       const finish = new Date(when.getTime() + jobType.duration_minutes * 60000);
       if (!day || !hours
           || when.getTime() < Date.now() + 3600000
+          // Match the spoken slot search even if the assistant supplies an explicit offset.
+          || [-1, 1].some(h => formatInTimeZone(new Date(+when + h * 3600000), tz, "yyyy-MM-dd HH:mm")
+            === formatInTimeZone(when, tz, "yyyy-MM-dd HH:mm"))
           || formatInTimeZone(when, tz, "HH:mm") < hours[0]
           || formatInTimeZone(finish, tz, "yyyy-MM-dd HH:mm:ss.SSS") > day.key + " " + hours[1] + ":00.000") {
         return "Time outside booking hours or notice window. Call check_availability and offer an available time.";

@@ -105,13 +105,15 @@ export async function sendCustomerText(c: TextCompany, kind: CustomerTextKind, j
   // Missed-call text-back: at most one per number per 24 hours.
   if (kind === "missed_call") {
     const since = new Date(Date.now() - 24 * 3600_000).toISOString();
-    const { count } = await db
+    const history = await db
       .from("customer_texts")
       .select("id", { count: "exact", head: true })
       .eq("company_id", c.id)
       .eq("to_number", to)
-      .gte("created_at", since);
-    if ((count ?? 0) > 0) return false;
+      .gte("created_at", since)
+      .then(result => result, () => null);
+    // An unavailable count is not evidence that the cooldown has elapsed.
+    if (!history || history.error || history.count !== 0) return false;
   }
 
   // Has this number had a text from this shop before? If not, include the opt-out line.

@@ -1,0 +1,139 @@
+const test=require("node:test");
+const assert=require("node:assert/strict");
+const fs=require("node:fs");
+const ts=require("typescript");
+const React=require("react");
+const {renderToStaticMarkup}=require("react-dom/server");
+const {execFileSync}=require("node:child_process");
+const path=require("node:path");
+const {pathToFileURL}=require("node:url");
+
+function moduleFrom(file, deps={}) {
+  const js=ts.transpileModule(fs.readFileSync("src/"+file,"utf8"),{compilerOptions:{
+    target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.CommonJS,jsx:ts.JsxEmit.ReactJSX
+  }}).outputText;
+  const out={};
+  Function("require","exports",js)(key=>{
+    assert.ok(Object.hasOwn(deps,key),"Unexpected dependency "+key);
+    return deps[key];
+  },out);
+  return out;
+}
+const model=moduleFrom("lib/phone-rehearsal.ts");
+const {advance,initial,demo}=model;
+const step=(s,type,value)=>advance(s,{type,value});
+const ready=step(initial,"start");
+
+test("simulation gates setup and ignores duplicate starts",()=>{
+  assert.equal(step(initial,"test"),initial);
+  assert.equal(ready.phase,"guide");
+  assert.equal(step(ready,"start"),ready);
+  assert.equal(step(ready,"test"),ready);
+  assert.equal(step(ready,"recover"),ready);
+  assert.equal(step(ready,"reset"),initial);
+});
+test("pending approval creates no early assignment",()=>{
+  const waiting=step(step(initial,"scenario","pending"),"start");
+  assert.equal(waiting.receipt,undefined);
+  assert.equal(step(waiting,"start"),waiting);
+  assert.equal(step(waiting,"continue"),waiting);
+  assert.deepEqual(step(waiting,"recover"),readyWithScenario("pending"));
+});
+function readyWithScenario(scenario){return {...ready,scenario};}
+test("lost provider replies and Vapi retries reuse the original assignment",()=>{
+  for(const scenario of ["lost","offline"]){
+    const retry=step(step(initial,"scenario",scenario),"start");
+    assert.equal(retry.phase,scenario==="lost"?"reconcile":"offline");
+    assert.equal(retry.assistant,undefined);
+    assert.equal(step(retry,"start"),retry);
+    const connected=step(retry,"recover");
+    assert.equal(connected.receipt,retry.receipt);
+    assert.deepEqual(connected.assistant,demo);
+    assert.equal(step(connected,"recover"),connected);
+  }
+});
+test("unconfirmed and foreign assignments never advance to the greeting",()=>{
+  for(const receipt of [undefined,{...ready.receipt,shop:"Other"},{...ready.receipt,line:"+14165550143"}]){
+    const s=step({...initial,phase:"reconcile",receipt},"recover");
+    assert.equal(s.phase,"reconcile");
+    assert.equal(s.assistant,undefined);
+    assert.equal(step(s,"test"),s);
+  }
+  for(const mismatch of [{shop:"Other"},{line:"+14165550143"},{greeting:"Wrong shop"}]){
+    const s=step(ready,"continue");
+    assert.equal(step({...s,assistant:{...s.assistant,...mismatch}},"test").phase,"failed");
+  }
+});
+test("voicemail cannot pass and routing edits require another test without a new line",()=>{
+  const failed=step(step(ready,"continue"),"voicemail");
+  assert.equal(failed.phase,"failed");
+  assert.equal(step(failed,"test"),failed);
+  const done=step(step(failed,"continue"),"test");
+  assert.equal(done.phase,"passed");
+  const changed=step(step(step(done,"change"),"mode","all"),"start");
+  assert.equal(changed.phase,"guide");
+  assert.equal(changed.receipt,done.receipt);
+});
+
+function screen(state){
+  const events=[];
+  const Page=moduleFrom("app/dashboard/settings/phone-preview/page.tsx",{
+    "react/jsx-runtime":require("react/jsx-runtime"),
+    react:{useReducer:()=>[state,event=>events.push(event)]},
+    "@/lib/phone-rehearsal":model
+  }).default;
+  const tree=Page();
+  const html=renderToStaticMarkup(tree);
+  function click(label){
+    function find(node){
+      if(Array.isArray(node))return node.map(find).find(Boolean);
+      if(!React.isValidElement(node))return;
+      if(node.type==="button" && node.props.children===label)return node.props.onClick;
+      return find(node.props.children);
+    }
+    const handler=find(tree);
+    assert.ok(handler,label);
+    handler();
+    return advance(state,events.pop());
+  }
+  return {html,click};
+}
+test("rendered controls walk through the rehearsal without a provider or a dial link",()=>{
+  let s=initial;
+  for(const label of ["Simulate Twilio and Vapi setup","Practise the test call","Simulate voicemail","Retry simulated test","Simulate pickup"]){
+    const page=screen(s);
+    assert.doesNotMatch(page.html,/tel:|sms:|<form|Simulation complete/);
+    s=page.click(label);
+  }
+  assert.match(screen(s).html,/Simulation complete/);
+  assert.match(screen(s).html,/Thanks for calling Maple Leaf Plumbing/);
+  assert.equal(screen(s).click("Reset preview"),initial);
+});
+test("carrier guidance applies only to forwarding modes",()=>{
+  for(const carrier of Object.keys(model.carriers)){
+    for(const mode of Object.keys(model.modes)){
+      const {html}=screen({...ready,mode,carrier});
+      if(mode==="direct")assert.doesNotMatch(html,/Rogers|Bell|TELUS|forwarding/);
+      else {
+        assert.match(html,mode==="all"?/every call immediately/:/busy and unanswered/);
+        assert.match(html,({rogers:/Rogers/,bell:/No Answer Transfer/,telus:/TELUS/,other:/original routing/})[carrier]);
+      }
+    }
+  }
+});
+
+const chrome=["/usr/bin/google-chrome","/usr/bin/chromium-browser"].find(p=>fs.existsSync(p));
+test("phone preview fits six widths through setup, recovery and completion",{skip:!chrome},t=>{
+  const dir=fs.mkdtempSync(path.join(require("node:os").tmpdir(),"phone-preview-"));
+  t.after(()=>fs.rmSync(dir,{recursive:true,force:true}));
+  const check=step(ready,"continue");
+  const states=[initial,{...ready,carrier:"rogers"},step(step(initial,"scenario","lost"),"start"),check,step(check,"voicemail"),step(check,"test")];
+  const views=states.map(s=>screen(s).html).join("");
+  const srcdoc=("<!doctype html><style>"+fs.readFileSync("src/app/globals.css","utf8")+"</style><main class='content'>"+views+"</main>").replaceAll("&","&amp;").replaceAll('"',"&quot;");
+  const widths=[320,375,390,430,768,1280];
+  const file=path.join(dir,"index.html");
+  fs.writeFileSync(file,'<!doctype html>'+widths.map(w=>'<iframe width="'+w+'" height="1100" srcdoc="'+srcdoc+'"></iframe>').join("")+
+    '<script>window.onload=()=>{document.body.dataset.results=[...document.querySelectorAll("iframe")].map(f=>{const d=f.contentDocument;if(d.querySelectorAll("progress").length!==6)return "missing";if([...d.querySelectorAll("button,select")].some(e=>e.getBoundingClientRect().height<44))return "target";return [d.documentElement,...d.querySelectorAll(".card,button")].some(e=>e.scrollWidth>e.clientWidth)?f.width:"ok"}).join(",")}</script>');
+  const html=execFileSync(chrome,["--headless","--disable-gpu","--disable-background-networking","--user-data-dir="+path.join(dir,"profile"),"--dump-dom",pathToFileURL(file).href],{encoding:"utf8",timeout:30000,maxBuffer:4000000,stdio:["ignore","pipe","pipe"]});
+  assert.equal(html.match(/data-results="([^"]+)"/)?.[1],widths.map(()=>"ok").join(","));
+});

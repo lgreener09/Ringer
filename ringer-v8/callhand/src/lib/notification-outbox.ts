@@ -22,12 +22,15 @@ async function deliver(item: Alert) {
   let to = "", body = "";
   if (!item.sid) {
     const db = supabaseAdmin();
-    const [shop, job] = await Promise.all([
+    // Only retry reads here. A provider submission may already have succeeded.
+    const lookup = await Promise.all([
       db.from("companies").select("is_demo,plan,timezone,trade_pack,oncall_phone,owner_phone")
         .eq("id", item.company_id).single(),
       db.from("jobs").select("status,urgency,source,summary,address,scheduled_start,job_type,customer:customers(company_id,name,phone),worker:workers(company_id,active,phone)")
         .eq("company_id", item.company_id).eq("id", item.job_id).single(),
-    ]);
+    ]).catch(() => null);
+    if (!lookup) return retry(item, "lookup_failed");
+    const [shop, job] = lookup;
     if (shop.error || job.error || !shop.data || !job.data) return retry(item, "lookup_failed");
     const c = shop.data, j = job.data as unknown as {
       status: string; urgency: "emergency" | "urgent" | "routine"; source: "call" | "email" | "manual";

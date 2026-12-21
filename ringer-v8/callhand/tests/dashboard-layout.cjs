@@ -15,12 +15,16 @@ test("dashboard cards and long names fit at mobile and desktop widths", {skip:!c
   const js = ts.transpileModule(fs.readFileSync("src/app/onboarding/page.tsx","utf8"), {
     compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022,jsx:ts.JsxEmit.ReactJSX}
   }).outputText;
-  Function("require","exports",js)(key=>key==="react/jsx-runtime"?require(key):{},page);
+  Function("require","exports",js)(key=>key==="react/jsx-runtime" || key==="node:crypto" ? require(key) :
+    key==="@/lib/trade-packs" ? {listTradePacks:()=>[{id:"plumbing",label:"Plumbing"}]} : {},page);
   const recovery = require("react-dom/server").renderToStaticMarkup(
     await page.default({searchParams:Promise.resolve({error:"setup-unconfirmed"})})
   );
+  const setup = require("react-dom/server").renderToStaticMarkup(
+    await page.default({searchParams:Promise.resolve({error:"Enter a valid 10-digit mobile number"})})
+  );
   const warning = '<div class="banner warn" role="alert">Callback and inbox counts are unavailable. <a href="/dashboard">Reload overview</a></div>';
-  const srcdoc = ("<!doctype html>"+fixture+warning+recovery).replaceAll("&","&amp;").replaceAll('"',"&quot;");
+  const srcdoc = ("<!doctype html>"+fixture+warning+recovery+setup).replaceAll("&","&amp;").replaceAll('"',"&quot;");
   const widths=[320,375,390,430,768,1280];
   const frames=widths.map(width=>'<iframe width="'+width+'" height="1250" srcdoc="'+srcdoc+'" ></iframe>').join("");
   const file=path.join(dir,"index.html");
@@ -32,6 +36,9 @@ test("dashboard cards and long names fit at mobile and desktop widths", {skip:!c
         if (!doc?.querySelector(".stats")) return "missing";
         const retry = doc.querySelector('section[role="alert"] a[href="/dashboard"]');
         if (!retry || retry.getBoundingClientRect().height < 44) return "retry target";
+        const submit=doc.querySelector('form.card button[type="submit"]');
+        const message=doc.querySelector('form.card [role="alert"]');
+        if (!submit || submit.getBoundingClientRect().height<44 || !message?.textContent.includes("10-digit")) return "setup";
         const overflow=[doc.documentElement,...doc.querySelectorAll(".item,.stat,.topbar,.card-head,.alert-box,.spread,.banner,.wrap,.card,.card .btn")].some(el=>el.scrollWidth>el.clientWidth);
         return overflow ? frame.width : "ok";
       });

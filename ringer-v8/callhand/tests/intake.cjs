@@ -9,7 +9,7 @@ function load(path, scope, names) {
   return Function(...Object.keys(scope), src + "\nreturn {" + names + "} ")(...Object.values(scope));
 }
 
-function fixture() {
+function fixture(overrides = {}) {
   const jobs = new Map(), attempts = [];
   const fail = kind => async () => { attempts.push(kind); throw Error("offline"); };
   const db = { from(table) {
@@ -43,6 +43,7 @@ function fixture() {
     formatLocal:s=>s, formatInTimeZone:(d,tz,fmt)=>fmt==="yyyy-MM-dd"?d.toISOString().slice(0,10):
       fmt==="HH:mm"?d.toISOString().slice(11,16):d.toISOString().slice(0,-1).replace("T"," ")
   };
+  Object.assign(deps, overrides);
   const {createJobFromIntake}=load("lib/jobs",deps,"createJobFromIntake");
   const {runTool}=load("app/api/voice/vapi/route",{...deps,createJobFromIntake},"runTool");
   const hours=Object.fromEntries("sun mon tue wed thu fri sat".split(" ").map(d=>[d,["08:00","17:00"]]));
@@ -137,6 +138,11 @@ test("manual duplicate submission reopens the original job within one shop",asyn
   await assert.rejects(createManualJob(fd),/saved=1/);
   await assert.rejects(createManualJob(fd),new RegExp([...saved.keys()][0]+"$"));
   assert.equal(saved.size,1);
+  fd.set("date","2001-01-01");
+  fd.set("time","09:00");
+  await assert.rejects(createManualJob(fd),new RegExp([...saved.keys()][0]+"$"));
+  fd.delete("date");
+  fd.delete("time");
   company="b";
   await assert.rejects(createManualJob(fd),/saved=1/);
   assert.equal(saved.size,2);
@@ -184,4 +190,56 @@ test("simultaneous scheduled retries with equivalent offsets record one visit an
   const visit = [...jobs.values()][0];
   assert.equal(visit.scheduled_start, date+"T15:00:00.000Z");
   assert.deepEqual(attempts, [[visit.company_id, visit.id], "customer"]);
+});
+
+test("Toronto manual bookings and moves refuse the repeated hour and accept its neighbours",()=>{
+  const {fromZonedTime,formatInTimeZone}=require("date-fns-tz");
+  const {localStart}=load("app/dashboard/actions",{
+    redirect:url=>{throw Error(url)},fromZonedTime,formatInTimeZone
+  },"localStart");
+  const choose=time=>localStart("2099-11-01",time,"America/Toronto","/new");
+  assert.throws(()=>choose("01:30"),/occurs twice/);
+  assert.equal(choose("00:30").toISOString(),"2099-11-01T04:30:00.000Z");
+  assert.equal(choose("02:30").toISOString(),"2099-11-01T07:30:00.000Z");
+});
+
+test("voice booking rejects both Toronto fall-back offsets before creating a visit",async()=>{
+  const f=fixture({formatInTimeZone:require("date-fns-tz").formatInTimeZone,
+    shopCalendar:()=>({days:Array(3).fill({key:"2099-11-01",index:0})})});
+  f.company.timezone="America/Toronto";
+  f.company.business_hours.sun=["00:00","12:00"];
+  const submit=time=>f.book({urgency:"routine",slot_start:"2099-11-01T"+time});
+  for(const offset of ["-04:00","-05:00"]) assert.match(await submit("01:30:00"+offset),/outside booking/);
+  assert.equal(f.jobs.size,0);
+  assert.deepEqual(f.attempts,[]);
+  assert.match(await submit("02:30:00-05:00"),/^Booked/);
+});
+
+test("emergency tracking distinguishes outages from a confirmed empty dashboard",async()=>{
+  for(const result of [new Error("offline"),{data:null},{data:[{}]},{error:true,data:[]},{data:[]},{data:[{job_id:"job"}]}]){
+    const db={from(){return this},select(){return this},eq(){return this},in(){return this},order(){return this},
+      async limit(){if(result instanceof Error) throw result;return result}};
+    const {emergencyDeliveryChecks}=load("lib/dashboard/data",{supabaseServer:()=>db},"emergencyDeliveryChecks");
+    const actual=await emergencyDeliveryChecks({company:{id:"shop"}});
+    assert.deepEqual(actual,result.error||!result.data||result.data.some(r=>!r.job_id)?null:result.data.map(r=>r.job_id));
+  }
+});
+
+test("review actions refresh only after confirmation for the selected shop and call",async()=>{
+  for(const result of [new Error("offline"),{data:null},{data:{id:"other"}},{error:true},{data:{id:"call"}}]){
+    const refreshed=[], filters=[];
+    const db={from(){return this},update(){return this},eq(k,v){filters.push([k,v]);return this},select(){return this},
+      async single(){if(result instanceof Error)throw result;return result}};
+    const {reviewCall}=load("app/dashboard/actions",{supabaseServer:()=>db,getCtx:()=>({company:{id:"shop"}}),
+      blockInPreview(){},redirect:url=>{throw Error(url)},revalidatePath:path=>refreshed.push(path)},"reviewCall");
+    const request=reviewCall(new Map([["id","call"]]));
+    if(result.data?.id==="call"){
+      await request;
+      assert.deepEqual(refreshed,["/dashboard/calls","/dashboard"]);
+    }else{
+      await assert.rejects(request,/review=failed/);
+      assert.deepEqual(refreshed,[]);
+    }
+    assert.deepEqual(filters,[["company_id","shop"],["id","call"]]);
+  }
 });

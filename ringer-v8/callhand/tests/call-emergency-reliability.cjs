@@ -141,3 +141,33 @@ test("fresh unconfirmed dispatch does not request a premature escalation",async(
   assert.deepEqual(f.claims,[25]);
   assert.deepEqual(f.emails,[]);
 });
+
+test("empty report retries cannot erase details needed to review a missed call",async()=>{
+  const f=reports();
+  const recordingUrl="https://example.invalid/synthetic";
+  await f.report({analysis:{summary:"Fixture"},artifact:{transcript:"Sample",recordingUrl}},caller);
+  await f.report({summary:" ",artifact:{transcript:null,recordingUrl:""}});
+  await f.report({});
+  assert.deepEqual([f.row.summary,f.row.transcript,f.row.recording_url],["Fixture","Sample",recordingUrl]);
+  await f.report({analysis:{summary:" "},summary:"Updated"});
+  assert.equal(f.row.summary,"Updated");
+  assert.deepEqual(f.followups,[]);
+});
+
+test("missed call cooldown requires a confirmed zero for the same shop and number",async()=>{
+  for(const history of [{count:1},{count:null},{},{count:0,error:true},new Error("offline"),{count:0}]){
+    const effects=[],filters=[];
+    const db={from(){return this},select(){return this},eq(k,v){filters.push([k,v]);return this},
+      async gte(){if(history instanceof Error)throw history;return history},
+      async insert(){effects.push("insert");return {error:null}}};
+    const send=load("lib/customer-texts",{
+      supabaseAdmin:()=>db,smsConfigured:()=>true,getPlan:()=>({features:{missedCallTextBack:true}}),
+      sendSms:async()=>{effects.push("stub");return "accepted"}
+    },"sendCustomerText");
+    const ok=await send({id:"shop",name:"Fixture"},"missed_call",null,caller);
+    assert.deepEqual(filters.slice(0,2),[["company_id","shop"],["to_number",caller]]);
+    const allowed=history.count===0 && !history.error;
+    assert.equal(ok,allowed);
+    assert.deepEqual(effects,allowed?["insert","stub"]:[]);
+  }
+});
