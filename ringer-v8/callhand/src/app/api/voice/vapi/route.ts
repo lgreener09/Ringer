@@ -287,6 +287,9 @@ async function runTool(company: CompanyRow, name: string, args: Record<string, s
       const finish = new Date(when.getTime() + jobType.duration_minutes * 60000);
       if (!day || !hours
           || when.getTime() < Date.now() + 3600000
+          // Match the spoken slot search even if the assistant supplies an explicit offset.
+          || [-1, 1].some(h => formatInTimeZone(new Date(+when + h * 3600000), tz, "yyyy-MM-dd HH:mm")
+            === formatInTimeZone(when, tz, "yyyy-MM-dd HH:mm"))
           || formatInTimeZone(when, tz, "HH:mm") < hours[0]
           || formatInTimeZone(finish, tz, "yyyy-MM-dd HH:mm:ss.SSS") > day.key + " " + hours[1] + ":00.000") {
         return "Time outside booking hours or notice window. Call check_availability and offer an available time.";

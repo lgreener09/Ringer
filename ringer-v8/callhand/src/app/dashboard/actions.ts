@@ -136,6 +136,10 @@ function localStart(date: string, time: string, tz: string, back: string) {
   if (!Number.isFinite(start.getTime()) || formatInTimeZone(start, tz, "yyyy-MM-dd HH:mm") !== date + " " + time) {
     redirect(back + "?error=Choose a valid local date and time");
   }
+  // A wall-clock input cannot identify which Toronto fall-back hour was intended.
+  if ([-1, 1].some(h => formatInTimeZone(new Date(+start + h * 3600000), tz, "yyyy-MM-dd HH:mm") === date + " " + time)) {
+    redirect(back + "?error=That hour occurs twice. Choose another time");
+  }
   if (start <= new Date()) redirect(back + "?error=Choose a future time");
   return start;
 }
@@ -203,7 +207,6 @@ export async function createManualJob(fd: FormData) {
   }
   const date = str(fd, "date");
   const time = str(fd, "time");
-  const slot = date || time ? localStart(date, time, ctx.company.timezone, "/dashboard/jobs/new").toISOString() : null;
 
   const token = str(fd, "request_id");
   if (!/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/i.test(token)) {
@@ -218,6 +221,8 @@ export async function createManualJob(fd: FormData) {
   const prior = await existing();
   if (prior.error) redirect("/dashboard/jobs/new?error=Could not verify this request. Check your jobs before retrying.");
   if (prior.data) redirect(`/dashboard/jobs/${manualJobId}`);
+  // A retry may arrive after its original appointment has begun.
+  const slot = date || time ? localStart(date, time, ctx.company.timezone, "/dashboard/jobs/new").toISOString() : null;
   const { jobId } = await createJobFromIntake(ctx.company as unknown as CompanyRow, {
     source: "manual",
     manualJobId,
