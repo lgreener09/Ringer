@@ -40,6 +40,8 @@ export default async function Settings({ searchParams }: { searchParams: Promise
 
       <section id="phone" className="card stack">
         <h2>Your phone line</h2>
+        <p className="muted">Try a sample number and call flow without changing your service.</p>
+        <Link href="/dashboard/settings/phone-preview" className="btn secondary" style={{ minHeight: 44, whiteSpace: "normal" }}>Preview phone setup</Link>
         {c.ai_phone_number ? (
           <>
             <p style={{ margin: 0 }}>
