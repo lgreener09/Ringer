@@ -142,3 +142,9 @@ test("an outbox response for another row cannot confirm delivery",async()=>{
   await assert.rejects(f.run(),/processing incomplete/);
   assert.deepEqual(f.calls,[["","","SM1"]]);
 });
+
+test("missing job urgency keeps an escalation pending for another check",async()=>{
+  const f=fixture({item:{kind:"escalation"},job:{urgency:null}});
+  assert.deepEqual(await f.run(),{pending:1});
+  assert.deepEqual(f.mail,[]);
+});

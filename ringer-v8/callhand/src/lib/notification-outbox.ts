@@ -40,7 +40,8 @@ async function deliver(item: Alert) {
     };
     if (c.is_demo || ["done","cancelled"].includes(j.status)) return skipped;
     if (item.kind === "escalation") {
-      if (!item.emergency || j.urgency !== "emergency") return skipped;
+      if (j.urgency === "urgent" || j.urgency === "routine") return skipped;
+      if (j.urgency !== "emergency" || !item.emergency) return retry(item, "lookup_failed");
       try {
         await escalateEmergency(item.job_id);
         return { ...skipped, status: "emailed" };
