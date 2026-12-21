@@ -147,18 +147,24 @@ export async function POST(req: Request) {
       if (typeof msg.call?.id !== "string" || !msg.call.id.trim()) return NextResponse.json({error:"missing call id"},{status:400});
       const transcript = msg.artifact?.transcript ?? msg.transcript ?? null;
       const summary = msg.analysis?.summary ?? msg.summary ?? null;
+      const duration = typeof msg.durationSeconds === "number" &&
+        Number.isFinite(msg.durationSeconds) && msg.durationSeconds >= 0
+        ? msg.durationSeconds : null;
+      const reason = typeof msg.endedReason === "string" ? msg.endedReason.trim() : "";
+      const from = msg.call?.customer?.number ?? msg.customer?.number;
       const { error: callError } = await supabaseAdmin()
         .from("calls")
         .upsert(
           {
             company_id: company.id,
             vapi_call_id: msg.call?.id ?? null,
-            from_number: msg.call?.customer?.number ?? msg.customer?.number ?? null,
+            // Sparse retries must not clear the fields used by call_review.
+            ...(typeof from === "string" && from.trim() ? { from_number: from } : {}),
             summary,
             transcript,
             recording_url: msg.artifact?.recordingUrl ?? msg.recordingUrl ?? null,
-            ended_reason: msg.endedReason ?? null,
-            duration_seconds: typeof msg.durationSeconds === "number" ? Math.round(msg.durationSeconds) : null,
+            ...(reason ? { ended_reason: reason } : {}),
+            ...(duration !== null ? { duration_seconds: Math.round(duration) } : {}),
           },
           { onConflict: "vapi_call_id" },
         );
@@ -167,9 +173,10 @@ export async function POST(req: Request) {
         return NextResponse.json({error:"report unavailable"},{status:503});
       }
       // Missed-call text-back: the caller hung up before we got their details.
-      const caller = msg.call?.customer?.number ?? msg.customer?.number ?? null;
-      const ownPhones = [company.owner_phone, company.oncall_phone].filter(Boolean);
-      if (!company.is_demo && msg.call?.id && caller && !ownPhones.includes(caller) && msg.endedReason === "customer-ended-call" && (msg.durationSeconds ?? 0) < 90) {
+      const caller = phoneKey(from);
+      const ownPhones = [company.owner_phone, company.oncall_phone].map(phoneKey);
+      if (!company.is_demo && caller && !ownPhones.includes(caller) &&
+          reason === "customer-ended-call" && duration !== null && duration < 90) {
         const { data: row, error: lookupError } = await supabaseAdmin()
           .from("calls")
           .select("job_id")
