@@ -35,7 +35,7 @@ export default async function Settings({ searchParams }: { searchParams: Promise
           Texting is off. Check open jobs here and call the crew directly for urgent work.
         </div>
       )}
-      {sp.welcome && <div className="alert-box info">You&apos;re set up. Add your hours and crew, then connect your phone and email below.</div>}
+      {sp.welcome && <div className="alert-box info">Shop profile saved. Add your hours and crew, then check your phone and email setup below.</div>}
       <Notice sp={sp} />
 
       <section id="phone" className="card stack">
@@ -48,13 +48,13 @@ export default async function Settings({ searchParams }: { searchParams: Promise
               Your Ringer number: <strong>{fmtPhone(c.ai_phone_number)}</strong>
             </p>
             <ol className="small" style={{ margin: 0, paddingLeft: 20, color: "var(--ink-2)" }}>
-              <li>Call your phone carrier (Rogers, Bell, Telus or your VoIP provider), or use their app.</li>
+              <li>Confirm that your Ringer line answers with your shop name before changing your forwarding. Check voicemail settings and fees with your carrier.</li>
               <li>Ask for <strong>&ldquo;call forwarding when busy or unanswered&rdquo;</strong> to {fmtPhone(c.ai_phone_number)}.</li>
               <li>Call your business number from another phone and let it ring. Ringer should pick up.</li>
             </ol>
           </>
         ) : (
-          <p className="muted" style={{ margin: 0 }}>We&apos;re setting up your number. Check here for your assigned number.</p>
+          <p className="muted" style={{ margin: 0 }}>No number assigned yet. Keep your current routing until your line is ready. The preview uses a sample number.</p>
         )}
       </section>
 

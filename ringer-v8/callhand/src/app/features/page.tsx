@@ -50,7 +50,7 @@ const GROUPS: { id: string; title: string; lead: string; items: [string, string]
       ["No double-booking", "Every time slot is checked again just before it's booked."],
       ["Right-sized appointments", "Each type of job gets its own length: a running toilet is shorter than a water heater."],
       ["Job cards by text", "Customer, phone, problem, address and a one-tap map link, texted to whoever is going."],
-      ["Emergencies jump the line", "Texted to your on-call phone the moment the call ends."],
+      ["Emergencies jump the line", "Urgent work is flagged for follow-up. Confirm dispatch directly with your crew."],
       ["Owner summaries", "A one-line text to you for every new job, wherever you are."],
       ["Weekly results", "Every Monday: calls answered, after-hours calls caught, jobs booked and emergencies handled."],
     ],
@@ -88,7 +88,7 @@ const GROUPS: { id: string; title: string; lead: string; items: [string, string]
     title: "Plans and billing",
     lead: "Simple monthly pricing with no surprises.",
     items: [
-      ["Free 30-day pilot", "Set up with you on a 15-minute call. No card needed."],
+      ["Free 30-day pilot", "Guided setup for pilot shops. No card needed."],
       ["Month to month", "No contract. Change or cancel your plan anytime."],
       ["Minute alerts", "A text at 80% and 100% of your monthly minutes, with a meter in the dashboard."],
       ["Card and invoices", "Update your card and download invoices yourself."],
@@ -147,7 +147,7 @@ export default function Features() {
         <section className="mk-section mk-features-hero">
           <div className="mk-container">
             <h1>Everything {APP_NAME} does</h1>
-            <p className="mk-lead">A front office for your shop: it answers calls and emails, keeps customers safe until you arrive, books the job and gets it to your crew.</p>
+            <p className="mk-lead">Compare answering, scheduling and crew tools by plan. Text features require SMS activation.</p>
             <nav className="mk-jump" aria-label="Jump to section">
               {GROUPS.map((g) => (
                 <a key={g.id} href={`#${g.id}`}>{g.title}</a>
@@ -192,7 +192,7 @@ export default function Features() {
         <section id="compare" className="mk-section">
           <div className="mk-container">
             <h2>Compare plans</h2>
-            <p className="mk-lead-sm">Every plan starts with a free 30-day pilot.</p>
+            <p className="mk-lead-sm">Prices are monthly in Canadian dollars before tax. Pilot shops start with 30 days free.</p>
             <div className="mk-table-wrap">
               <table className="mk-table">
                 <thead>
@@ -225,7 +225,7 @@ export default function Features() {
             </div>
             <p className="mk-fineprint">Prices in Canadian dollars per month, plus applicable tax. Month to month, cancel anytime.</p>
             <div className="mk-cta-row">
-              <Link href="/#pilot" className="mk-btn mk-btn-primary mk-btn-lg">Get a free 30-day pilot</Link>
+              <Link href="/#pilot" className="mk-btn mk-btn-primary mk-btn-lg">Request a free 30-day pilot</Link>
             </div>
           </div>
         </section>

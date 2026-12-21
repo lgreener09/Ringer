@@ -43,7 +43,7 @@ export const PLANS: Record<PlanId, Plan> = {
     bullets: [
       "Answers missed and after-hours calls",
       "Safe next steps for the caller",
-      "Emergencies texted to you instantly",
+      "Urgent job alerts when SMS is enabled",
       "Missed-call text-back",
       "Call summaries and recordings",
       "100 minutes a month",
@@ -67,7 +67,7 @@ export const PLANS: Record<PlanId, Plan> = {
     blurb: "Your full front office: calls and email, booked and dispatched.",
     bullets: [
       "Everything in Starter, 24/7",
-      "Books jobs into your calendar",
+      "Books jobs in your Ringer calendar",
       "Answers customer emails",
       "Job cards with address and map to up to 3 crew",
       "Confirmation, reminder and on-the-way texts to customers",

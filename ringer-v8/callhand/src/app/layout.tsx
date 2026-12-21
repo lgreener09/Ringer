@@ -6,7 +6,7 @@ const APP = process.env.NEXT_PUBLIC_APP_NAME || "Ringer";
 export const metadata: Metadata = {
   title: `${APP}: calls and emails answered for plumbers`,
   description:
-    "Answers your calls and emails 24/7, gives customers safe next steps, books the job and texts your crew the address. Built in Ontario for GTA trades.",
+    "Answer missed calls, review urgent requests and book open appointments on eligible plans. Built in Ontario for GTA trades.",
 };
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {

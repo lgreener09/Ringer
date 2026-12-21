@@ -29,7 +29,7 @@ const I = {
   clock: "M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18 M12 7v5l3 2",
 };
 
-const TRUST = ["Keep your number", "Local Canadian numbers", "Month to month", "Set up in 15 minutes"];
+const TRUST = ["Keep your number", "Local Canadian numbers", "Month to month", "Guided setup"];
 
 const STEPS = [
   {
@@ -58,7 +58,7 @@ const STEPS = [
   {
     n: "3",
     title: "The job lands on your phone",
-    body: "Emergencies go straight to your on-call phone. Routine work is booked into an open slot and texted to whoever's going.",
+    body: "Review urgent calls in your dashboard. On booking plans, Ringer checks your shop calendar before offering an appointment.",
     card: (
       <div className="mk-mini">
         <span className="mk-tag mk-tag-emergency">Emergency</span>
@@ -71,7 +71,7 @@ const STEPS = [
   {
     n: "4",
     title: "The customer knows what's next",
-    body: "They get a text right away, a reminder the day before, and an on-the-way text when your tech heads out.",
+    body: "With texting enabled, customers can receive a confirmation, a reminder and an update when your tech heads out.",
     card: (
       <div className="mk-mini mk-mini-sms">
         <span className="mk-mini-label">Text to customer</span>
@@ -110,7 +110,7 @@ const ROWS = [
 
 const TRADE = [
   { icon: I.shield, title: "A plumbing safety playbook", body: "Shut-off valves, water heaters, sewage, gas smells. It knows what to tell a caller first, and when to tell them to get out and call 911." },
-  { icon: I.bolt, title: "Real emergency triage", body: "Flooding at 2 a.m. isn't a message for the morning. It goes to your on-call phone in seconds, with a live transfer if they need you." },
+  { icon: I.bolt, title: "Real emergency triage", body: "Urgent requests are flagged for follow-up. Check the dashboard and confirm that someone on your crew has taken the job." },
   { icon: I.pin, title: "Job cards for the truck", body: "Name, number, problem and a one-tap map link, texted to the tech who's going. No app to install." },
   { icon: I.msg, title: "On-the-way texts", body: "Tap one button and the homeowner knows your tech is coming. Fewer “where are you?” calls." },
   { icon: I.file, title: "Your shop, your rules", body: "Your services, your call-out fee, your warranty and your answers to common questions. It never makes up a price." },
@@ -118,10 +118,10 @@ const TRADE = [
 ];
 
 const FAQ = [
-  { q: "Do I have to change my phone number?", a: "No. You turn on call forwarding when you're busy or don't answer. Your carrier can set it up in about five minutes, and customers keep calling the number they already have." },
+  { q: "Do I have to change my phone number?", a: "You can keep your number. Ask your carrier about forwarding busy or unanswered calls, voicemail settings and fees. Once your line is ready, test it from another phone." },
   { q: "Is it a real person?", a: "No. It's a virtual receptionist powered by AI that handles calls the way your best dispatcher would. It tells callers up front that they've reached an AI receptionist and that calls are recorded. Your crew still does the work and makes the follow-up calls." },
   { q: "Does it give repair advice?", a: "Only safe, standard first steps: shut off the water, turn off the water heater, stop using the drains, leave if you smell gas. It never diagnoses for certain, never quotes prices beyond your own call-out fee, and always says a technician will assess on site." },
-  { q: "What happens in a real emergency?", a: "It tells the caller what to do right now, texts your on-call phone immediately with the address, and can transfer the call to you live." },
+  { q: "What happens in a real emergency?", a: "Ringer flags urgent work in the dashboard. Confirm dispatch directly with your crew. Text alerts depend on activation and delivery." },
   { q: "Is there a contract?", a: "No. It's month to month and you can cancel anytime. The pilot is free for 30 days, no card needed." },
   { q: "Does it work for other trades?", a: "Plumbing is first. Drain and sewer, HVAC and septic are next. If you're in another trade, sign up anyway and we'll let you know." },
   { q: "Does it speak French?", a: "Not yet. French is on the list, mainly for Ottawa-area and Quebec shops." },
@@ -140,8 +140,7 @@ export default function Home() {
               <p className="mk-eyebrow">The AI receptionist for plumbing shops</p>
               <h1>Every shop needs a Ringer.</h1>
               <p className="mk-lead">
-                Your phone rings, {APP_NAME} answers. It picks up the calls and emails you can&apos;t, keeps customers safe
-                until you get there, books the job and texts your crew the address. Never miss another job.
+                When you&apos;re under a sink, {APP_NAME} answers the calls you can&apos;t. Review each request in your dashboard or let Pro and Crew book open slots on your Ringer calendar.
               </p>
               <div className="mk-cta-row">
                 <a href="#pilot" className="mk-btn mk-btn-primary mk-btn-lg">Get a free 30-day pilot</a>
@@ -257,7 +256,7 @@ export default function Home() {
             <div className="mk-section-head mk-center">
               <p className="mk-eyebrow">Pricing</p>
               <h2>Simple monthly pricing</h2>
-              <p className="mk-lead-sm">One caught emergency call a month pays for it. Every plan starts with a free 30-day pilot.</p>
+              <p className="mk-lead-sm">Choose a plan by monthly call minutes and crew size. Text features require SMS activation. Pilot shops start with 30 days free.</p>
             </div>
             <div className="mk-pricing">
               {PLAN_ORDER.map((id) => {
@@ -265,7 +264,7 @@ export default function Home() {
                 const featured = id === "pro";
                 return (
                   <div key={id} className={`mk-price-card${featured ? " mk-price-featured" : ""}`}>
-                    {featured && <span className="mk-price-badge">Most shops</span>}
+                    {featured && <span className="mk-price-badge">Includes booking</span>}
                     <h3>{p.name}</h3>
                     <p className="mk-price">${p.priceCad}<span>/month</span></p>
                     <p className="mk-price-blurb">{p.blurb}</p>
@@ -274,7 +273,7 @@ export default function Home() {
                         <li key={b}><Icon d={I.check} size={16} />{b}</li>
                       ))}
                     </ul>
-                    <a href="#pilot" className={`mk-btn ${featured ? "mk-btn-primary" : "mk-btn-ghost"}`}>Start free pilot</a>
+                    <a href="#pilot" className={`mk-btn ${featured ? "mk-btn-primary" : "mk-btn-ghost"}`}>Request free pilot</a>
                   </div>
                 );
               })}
@@ -309,11 +308,11 @@ export default function Home() {
             <div className="mk-pilot-copy">
               <p className="mk-eyebrow mk-eyebrow-light">Free 30-day pilot</p>
               <h2>Get a Ringer on your phone line</h2>
-              <p>We&apos;re setting up a small group of GTA shops first. We&apos;ll do it with you on a 15-minute call. No card, no contract.</p>
+              <p>We&apos;re setting up a small group of GTA shops first. We&apos;ll help you set up your shop. Timing depends on number availability and your carrier. No card, no contract.</p>
               <ul>
                 <li><Icon d={I.check} size={18} />Your own local number to forward to</li>
                 <li><Icon d={I.check} size={18} />Set up for your hours, area, prices and crew</li>
-                <li><Icon d={I.check} size={18} />Cancel with one text if it&apos;s not for you</li>
+                <li><Icon d={I.check} size={18} />Check your forwarding and greeting before taking calls</li>
               </ul>
               {DEMO && (
                 <p className="mk-pilot-demo">

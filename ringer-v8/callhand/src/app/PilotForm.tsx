@@ -12,7 +12,7 @@ export default function PilotForm() {
     return (
       <div className="mk-form-done" role="status">
         <h3>Thanks! Your pilot request is in.</h3>
-        <p>Liam will call you within one business day to set up your free pilot. It takes about 15 minutes.</p>
+        <p>Liam will call you within one business day to discuss your free pilot. Activation depends on number availability and carrier setup.</p>
       </div>
     );
   }
@@ -77,7 +77,7 @@ export default function PilotForm() {
         </p>
       )}
       <button className="mk-btn mk-btn-primary mk-btn-lg" type="submit" disabled={pending}>
-        {pending ? "Sending…" : "Get my free 30-day pilot"}
+        {pending ? "Sending…" : "Request my free 30-day pilot"}
       </button>
     </form>
   );
