@@ -10,6 +10,7 @@ export type Finding = "Matched" | "Pending" | "Review required" | "Lookup unavai
 export interface CarrierReader {
   // A future server-side implementation must bind the authenticated account
   // to the shop. The preview supplies fixtures only.
+  isCurrent(ref: Readonly<Assignment>): boolean;
   readNumber(shop: string, account: string, sid: string, signal: AbortSignal): Promise<unknown>;
   readOrder(shop: string, order: string, signal: AbortSignal): Promise<unknown>;
 }
@@ -49,8 +50,13 @@ export function assess(ref: Assignment, raw: unknown): Finding {
 export function makeChecker(reader: CarrierReader, timeoutMs = 5000) {
   const active = new Map<string,Promise<Finding>>();
   return function check(input: Assignment): Promise<Finding> {
-    const ref = { ...input };
+    const ref = Object.freeze({ ...input });
     if (!valid(ref)) return Promise.resolve("Review required");
+    try {
+      if (reader.isCurrent(ref) !== true) return Promise.resolve("Review required");
+    } catch {
+      return Promise.resolve("Lookup unavailable");
+    }
     const key = JSON.stringify([ref.shop, ref.provider, ref.number, ref.provider === "twilio"
       ? [ref.account,ref.sid] : [ref.order,ref.reference,ref.connection]]);
     const existing = active.get(key);
@@ -63,7 +69,7 @@ export function makeChecker(reader: CarrierReader, timeoutMs = 5000) {
     const lookup = Promise.resolve().then(()=>ref.provider === "twilio"
       ? reader.readNumber(ref.shop,ref.account,ref.sid,controller.signal)
       : reader.readOrder(ref.shop,ref.order,controller.signal)
-    ).then(raw=>assess(ref,raw)).catch((): Finding=>"Lookup unavailable");
+    ).then((raw): Finding => reader.isCurrent(ref) === true ? assess(ref,raw) : "Review required").catch((): Finding=>"Lookup unavailable");
     const result = Promise.race([lookup,deadline]).finally(()=>{
       clearTimeout(timer);
       active.delete(key);

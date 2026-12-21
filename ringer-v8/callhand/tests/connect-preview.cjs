@@ -180,27 +180,29 @@ test("Telnyx checks the complete single-number order and its individual line",()
 test("concurrent lookups coalesce for one binding only and failed reads can be retried",async()=>{
   const calls=[];
   const check=checks.makeChecker({
+    isCurrent:ref=>ref.shop==="fixture" || ref.shop==="other" && ref.sid==="PN"+"c".repeat(32),
     async readNumber(shop,account,sid){
       calls.push([shop,account,sid]);
       if(calls.length===1)throw Error("private error");
-      return line;
+      return {...line,sid};
     },
     async readOrder(shop,id){calls.push([shop,id]);return {data:order}}
   });
   const first=check(twilio);
   assert.equal(check({...twilio}),first);
   assert.equal(await first,"Lookup unavailable");
-  assert.deepEqual(await Promise.all([check(twilio),check({...twilio,shop:"other"}),check(telnyx)]),
+  assert.deepEqual(await Promise.all([check(twilio),check({...twilio,shop:"other",sid:"PN"+"c".repeat(32)}),check(telnyx)]),
     ["Matched","Matched","Matched"]);
   assert.equal(calls.length,4);
   assert.deepEqual(calls.at(-1),["fixture",telnyx.order]);
+  assert.equal(await check({...twilio,shop:"other"}),"Review required");
   assert.equal(await check({...twilio,sid:""}),"Review required");
   assert.equal(calls.length,4);
 });
 test("timeout aborts the original read and a late reply cannot overwrite the retry",async()=>{
   const delayed=Promise.withResolvers();
   let signal;
-  const check=checks.makeChecker({readNumber(shop,account,sid,abort){
+  const check=checks.makeChecker({isCurrent:()=>true,readNumber(shop,account,sid,abort){
     if(signal)return Promise.resolve({...line,phone_number:telnyx.number});
     signal=abort;
     return delayed.promise;
@@ -212,4 +214,19 @@ test("timeout aborts the original read and a late reply cannot overwrite the ret
   delayed.resolve(line);
   assert.equal(await retry,"Review required");
   assert.equal(await first,"Lookup unavailable");
+});
+
+test("a reassigned line cannot be confirmed by an earlier in-flight lookup",async()=>{
+  let current=true;
+  const delayed=Promise.withResolvers();
+  const started=Promise.withResolvers();
+  const check=checks.makeChecker({isCurrent:()=>current,readOrder(){
+    started.resolve();
+    return delayed.promise;
+  }});
+  const pending=check(telnyx);
+  await started.promise;
+  current=false;
+  delayed.resolve({data:order});
+  assert.equal(await pending,"Review required");
 });
