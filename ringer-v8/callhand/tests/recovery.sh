@@ -30,6 +30,10 @@ alter default privileges in schema public grant all on tables to service_role;
 alter default privileges in schema public grant select on tables to authenticated;
 SQL
 for file in supabase/migrations/*.sql; do
+  # Reproduce legacy grants only in the disposable local fixture.
+  if [[ "$file" == */0012_restrict_table_privileges.sql ]]; then
+    psql -X -v ON_ERROR_STOP=1 -c 'grant truncate, references, trigger on public.jobs, public.companies to authenticated, anon'
+  fi
   psql -X -v ON_ERROR_STOP=1 -f "$file" >/dev/null
 done
 psql -X -v ON_ERROR_STOP=1 <<'SQL'
@@ -65,7 +69,7 @@ export PGDATABASE=restored
 test "$(psql -XAt -v ON_ERROR_STOP=1 -c "select count(*) from public.calls c join public.jobs j on c.job_id=j.id and c.company_id=j.company_id where c.vapi_call_id='fixture' and j.summary='Restore fixture'")" = 1
 verify_restored_database() {
   local database=$1 suite
-  for suite in booking-windows call-review account-access meter; do
+  for suite in table-access booking-windows call-review account-access meter; do
     psql -X -d "$database" -v ON_ERROR_STOP=1 -f "tests/$suite.sql"
   done
   psql -X -d "$database" -v ON_ERROR_STOP=1 -c 'begin' -f tests/outbox.sql -c 'rollback'

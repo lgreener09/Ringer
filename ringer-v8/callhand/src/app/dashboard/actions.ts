@@ -32,6 +32,8 @@ export async function setJobStatus(fd: FormData) {
   blockInPreview(ctx, back);
   const status = str(fd, "status");
   const previous = str(fd, "previous");
+  // A repeated state is not a transition and must never trigger another notification.
+  if (status === previous) redirect(back + "?error=Status unchanged. Refresh the job.");
   if (![status, previous].every((v) => (STATUSES as readonly string[]).includes(v))) {
     redirect(back + "?error=Refresh the job and choose a status again.");
   }
