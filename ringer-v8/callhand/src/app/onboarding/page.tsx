@@ -54,7 +54,7 @@ async function createCompany(formData: FormData) {
   if (!confirmed) {
     try {
       const result = await supabase.from("companies").select("id").eq("slug", slug).maybeSingle();
-      confirmed = !result.error && !!result.data?.id;
+      confirmed = !result.error && typeof result.data?.id === "string" && !!result.data.id.trim();
     } catch {
       // Recovery below checks membership before offering another setup form.
     }
@@ -87,7 +87,7 @@ export default async function Onboarding({ searchParams }: { searchParams: Promi
         {message && <p role="alert" style={{ color: "var(--emergency)", overflowWrap: "anywhere" }}>{message}</p>}
         <div>
           <label htmlFor="name">Business name</label>
-          <input id="name" name="name" maxLength={100} required placeholder="e.g. Peel Region Plumbing" />
+          <input id="name" name="name" autoComplete="organization" maxLength={100} required placeholder="e.g. Peel Region Plumbing" />
         </div>
         <div>
           <label htmlFor="trade">Trade</label>
@@ -99,7 +99,7 @@ export default async function Onboarding({ searchParams }: { searchParams: Promi
         </div>
         <div>
           <label htmlFor="phone">Your Canadian mobile</label>
-          <input id="phone" name="phone" type="tel" autoComplete="tel" required placeholder="416 555 0123" />
+          <input id="phone" name="phone" type="tel" inputMode="tel" autoComplete="tel" required placeholder="416 555 0123" />
         </div>
         <label style={{ display: "flex", gap: 10, alignItems: "flex-start", fontWeight: 500 }}>
           <input type="checkbox" name="terms" required style={{ marginTop: 3 }} />

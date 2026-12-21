@@ -48,14 +48,14 @@ test("ambiguous setup checks the exact submitted slug without repeating the writ
   const src = fs.readFileSync("src/app/onboarding/page.tsx","utf8").split("export default async function")[0];
   const form = new FormData();
   for(const [k,v] of Object.entries({name:"Fixture Shop",phone:"+14165550123",terms:"on",request:"b".repeat(32)})) form.set(k,v);
-  for(const found of [true,false]) {
+  for(const recovered of ["shop",null,"   ",42]) {
     let writes=0, slug;
     const db = {async rpc(){writes++;throw Error("connection lost")},from(){return this},select(){return this},
-      eq(key,value){slug=[key,value];return this},async maybeSingle(){return {data:found?{id:"shop"}:null}}};
+      eq(key,value){slug=[key,value];return this},async maybeSingle(){return {data:recovered?{id:recovered}:null}}};
     const create = Function("listTradePacks","phoneKey","redirect","supabaseServer","TERMS_VERSION",
       stripTypeScriptTypes(src).replace(/^import .*$/gm,"")+"\nreturn createCompany")(
       ()=>[{id:"plumbing"}],phone=>phone,redirect,async()=>db,"v1");
-    await assert.rejects(create(form),found?/welcome=1/:/setup-unconfirmed/);
+    await assert.rejects(create(form),recovered==="shop"?/welcome=1/:/setup-unconfirmed/);
     assert.equal(writes,1);
     assert.deepEqual(slug,["slug","fixture-shop-"+"b".repeat(16)]);
   }

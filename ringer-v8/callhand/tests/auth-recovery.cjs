@@ -71,3 +71,28 @@ test("a failed or incomplete monitoring query is distinct from an empty review q
     else assert.equal(view.props.role,"alert");
   }
 });
+
+test("call review survives unavailable clients, incomplete rows and invalid shop times",async()=>{
+  const js=ts.transpileModule(source("dashboard/call-review.tsx"),{compilerOptions:{
+    target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.CommonJS,jsx:ts.JsxEmit.ReactJSX
+  }}).outputText;
+  const render=require("react-dom/server").renderToStaticMarkup;
+  const out={};
+  let rows;
+  const query={from(){return this},select(){return this},eq(){return this},order(){return this},
+    limit(){return {data:rows,count:rows.length}}};
+  const deps={supabaseServer:async()=>{if(!rows)throw Error("private");return query},fmtPhone:p=>p};
+  Function("require","exports",js)(key=>key==="react/jsx-runtime"?require(key):deps,out);
+  const view=async timezone=>render(await out.CallReview({company:"fixture",timezone}));
+  assert.match(await view("UTC"),/monitoring unavailable/);
+  rows=[{id:" "}];
+  assert.match(await view("UTC"),/monitoring unavailable/);
+  rows=[{id:"one",reason:"possible_missed",first_seen:"bad"},
+    {id:"two",reason:"unknown",first_seen:"2027-01-01T16:00:00Z"}];
+  const html=await view("invalid/zone");
+  assert.match(html,/Time unavailable/);
+  assert.match(html,/2027-01-01 16:00 UTC/);
+  assert.match(html,/Call needs review/);
+  assert.equal(html.match(/Mark reviewed/g).length,2);
+  assert.match(await view("America/Toronto"),/11:00/);
+});

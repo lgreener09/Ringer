@@ -12,11 +12,14 @@ const reasons: Record<string,string> = {
 export async function CallReview({ company, timezone, compact = false }: {
   company: string; timezone: string; compact?: boolean;
 }) {
-  const db = await supabaseServer();
-  const result = await Promise.resolve(db.from("call_review")
+  const result = await Promise.resolve().then(async () => {
+    const db = await supabaseServer();
+    return db.from("call_review")
     .select("id,first_seen,caller,reason", { count: "exact" }).eq("company_id", company)
-    .order("first_seen", { ascending: true }).limit(compact ? 1 : 20)).catch(() => null);
-  if (!result || result.error || !Array.isArray(result.data) || result.count == null ||
+    .order("first_seen", { ascending: true }).limit(compact ? 1 : 20);
+  }).catch(() => null);
+  if (!result || result.error || !Array.isArray(result.data) || result.count == null || !Number.isSafeInteger(result.count) || result.count < 0 ||
+      result.data.some(row => typeof row?.id !== "string" || !row.id.trim()) ||
       result.data.length !== Math.min(result.count, compact ? 1 : 20)) return <div role="alert" className="alert-box err">Call monitoring unavailable. Check your call logs directly.</div>;
   const { data, count } = result;
   if (!data.length) return null;
@@ -24,15 +27,23 @@ export async function CallReview({ company, timezone, compact = false }: {
     <strong>{count} {count === 1 ? "call needs" : "calls need"} review</strong>
     <Link href="/dashboard/calls">Review calls</Link>
   </div>;
-  const when = new Intl.DateTimeFormat("en-CA", { timeZone: timezone, dateStyle: "medium", timeStyle: "short" });
+  function displayTime(value: string) {
+    const date = new Date(value);
+    if (!value || !Number.isFinite(+date)) return "Time unavailable";
+    try {
+      return new Intl.DateTimeFormat("en-CA", { timeZone: timezone, dateStyle: "medium", timeStyle: "short" }).format(date);
+    } catch {
+      return date.toISOString().slice(0,16).replace("T", " ") + " UTC";
+    }
+  }
   return <section className="card stack" style={{marginBottom:16}}>
     <h2>Needs review ({count})</h2>
     <p className="muted">Check existing jobs before calling back or booking. Reviewing clears the flag without contacting anyone.</p>
     {data.map(row => <form key={row.id} action={reviewCall} className="spread" style={{flexWrap:"wrap",gap:10}}>
       <input type="hidden" name="id" value={row.id}/>
       <div style={{minWidth:0,overflowWrap:"anywhere"}}>
-        <strong>{reasons[row.reason]}</strong>
-        <div>{fmtPhone(row.caller) || "Unknown number"} · {when.format(new Date(row.first_seen))}</div>
+        <strong>{Object.hasOwn(reasons, row.reason) ? reasons[row.reason] : "Call needs review"}</strong>
+        <div>{typeof row.caller === "string" && fmtPhone(row.caller) || "Unknown number"} · {displayTime(row.first_seen)}</div>
       </div>
       <button className="btn secondary" style={{minHeight:44}}>Mark reviewed</button>
     </form>)}
