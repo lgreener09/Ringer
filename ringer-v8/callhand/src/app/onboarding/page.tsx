@@ -29,23 +29,44 @@ async function createCompany(formData: FormData) {
   const base = slugify(name) || "shop";
   // Add a short suffix so two "ABC Plumbing" shops don't collide.
   const slug = `${base}-${token.slice(0, 16)}`;
-  const { error } = await supabase.rpc("create_company", {
-    p_name: name,
-    p_slug: slug,
-    p_trade_pack: trade,
-    p_owner_phone: phone,
-    p_terms_version: TERMS_VERSION,
-  });
-  if (error?.code === "23505") {
-    const { data } = await supabase.from("companies").select("id").eq("slug",slug).maybeSingle();
-    if (data) redirect("/dashboard/settings?welcome=1");
+  let confirmed = false;
+  try {
+    const { data, error } = await supabase.rpc("create_company", {
+      p_name: name,
+      p_slug: slug,
+      p_trade_pack: trade,
+      p_owner_phone: phone,
+      p_terms_version: TERMS_VERSION,
+    });
+    confirmed = !error && typeof data === "string" && !!data.trim();
+  } catch {
+    // A lost response may follow a successful commit. Never repeat the write here.
   }
-  if (error) redirect("/onboarding?error=Setup failed. Please try again");
+  if (!confirmed) {
+    try {
+      const result = await supabase.from("companies").select("id").eq("slug", slug).maybeSingle();
+      confirmed = !result.error && !!result.data?.id;
+    } catch {
+      // Recovery below checks membership before offering another setup form.
+    }
+  }
+  if (!confirmed) redirect("/onboarding?error=setup-unconfirmed");
   redirect("/dashboard/settings?welcome=1");
 }
 
 export default async function Onboarding({ searchParams }: { searchParams: Promise<{ error?: string }> }) {
   const sp = await searchParams;
+  if (sp.error === "shop-unavailable" || sp.error === "setup-unconfirmed") {
+    return (
+      <main className="wrap" style={{ maxWidth: 520 }}>
+        <section className="card stack" role="alert">
+          <h1>{sp.error === "shop-unavailable" ? "We couldn’t load your shop" : "We couldn’t confirm setup"}</h1>
+          <p>Check your dashboard before starting setup again. If your shop is already saved, it will open there.</p>
+          <a className="btn" href="/dashboard" style={{ minHeight: 44, whiteSpace: "normal" }}>Check dashboard</a>
+        </section>
+      </main>
+    );
+  }
   const packs = listTradePacks();
   return (
     <main className="wrap" style={{ maxWidth: 520, paddingTop: 60 }}>
@@ -76,7 +97,7 @@ export default async function Onboarding({ searchParams }: { searchParams: Promi
           </span>
         </label>
         <button className="btn" type="submit">Create my front desk</button>
-        {sp.error && <p style={{ color: "var(--emergency)" }}>{sp.error}</p>}
+        {sp.error && <p role="alert" style={{ color: "var(--emergency)" }}>{sp.error}</p>}
       </form>
     </main>
   );
