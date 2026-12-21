@@ -20,7 +20,8 @@ function moduleFrom(file, deps={}) {
   return out;
 }
 const phones=moduleFrom("lib/phone-rehearsal.ts");
-const model=moduleFrom("lib/connect-preview.ts",{"./phone-rehearsal":phones});
+const checks=moduleFrom("lib/carrier-check.ts");
+const model=moduleFrom("lib/connect-preview.ts",{"./phone-rehearsal":phones,"./carrier-check":checks});
 const {newDesk,operate,route,totals,directory,history,health}=model;
 const attempt=(s,i,id="a",seconds=150)=>operate(s,{type:"attempt",event:{
   id,seconds,provider:s.lines[i].provider,number:s.lines[i].number
@@ -121,7 +122,8 @@ test("connect operations fit six widths with active, failed and stale routes",{s
   t.after(()=>fs.rmSync(dir,{recursive:true,force:true}));
   const active=attempt(newDesk(),0);
   const down=attempt(probe(active,"telnyx",false),1,"blocked");
-  const states=[active,down,operate(toggle(down,0),{type:"advance"})];
+  const held=operate(down,{type:"verify",number:down.lines[1].number,scenario:"delay"});
+  const states=[active,held,operate(toggle(down,0),{type:"advance"})];
   const views=states.map(s=>screen(s).html).join("");
   const srcdoc=("<!doctype html><style>"+fs.readFileSync("src/app/globals.css","utf8")+"</style><main class='content'>"+views+"</main>").replaceAll("&","&amp;").replaceAll('"',"&quot;");
   const widths=[320,375,390,430,768,1280];
@@ -130,4 +132,84 @@ test("connect operations fit six widths with active, failed and stale routes",{s
     '<script>window.onload=()=>{document.body.dataset.results=[...document.querySelectorAll("iframe")].map(f=>{const d=f.contentDocument;if(d.querySelectorAll("h1").length!==3)return "missing";if([...d.querySelectorAll("button,select")].some(e=>e.getBoundingClientRect().height<44))return "target";return [d.documentElement,...d.querySelectorAll(".card,button,.spread,.row")].some(e=>e.scrollWidth>e.clientWidth)?f.width:"ok"}).join(",")}</script>');
   const html=execFileSync(chrome,["--headless","--disable-gpu","--disable-background-networking","--user-data-dir="+path.join(dir,"profile"),"--dump-dom",pathToFileURL(file).href],{encoding:"utf8",timeout:30000,maxBuffer:4000000,stdio:["ignore","pipe","pipe"]});
   assert.equal(html.match(/data-results="([^"]+)"/)?.[1],widths.map(()=>"ok").join(","));
+});
+
+test("a healthy provider cannot override a pending, missing or mismatched assignment",()=>{
+  for(const [index,label,reason] of [[0,"Simulate timeout","Lookup unavailable"],[1,"Simulate pending order","Pending"]]){
+    let s=screen(newDesk()).click(label);
+    assert.equal(s.lines[index].assignment,reason);
+    assert.equal(route(s,s.lines[index]),"Verify assignment");
+    assert.equal(route(s,s.lines[1-index]),"Connected");
+    assert.equal(totals(attempt(s,index)).usage,0);
+    s=screen(s).click("Simulate wrong number",index);
+    assert.equal(s.lines[index].assignment,"Review required");
+    s=screen(s).click("Simulate healthy check",index);
+    assert.equal(route(s,s.lines[index]),"Verify assignment");
+    s=screen(toggle(s,index)).click("Simulate verified match",index);
+    assert.equal(route(s,s.lines[index]),"Paused");
+    assert.equal(route(toggle(s,index),s.lines[index]),"Connected");
+  }
+});
+
+const twilio={provider:"twilio",shop:"fixture",number:"+14165550142",
+  account:"AC"+"a".repeat(32),sid:"PN"+"b".repeat(32)};
+const line={account_sid:twilio.account,sid:twilio.sid,phone_number:twilio.number,status:"in-use",capabilities:{voice:true}};
+const telnyx={provider:"telnyx",shop:"fixture",number:"+14165550143",
+  order:"00000000-0000-4000-8000-000000000001",connection:"123",reference:"demo"};
+const item={phone_number:telnyx.number,status:"success",requirements_met:true};
+const order={record_type:"number_order",id:telnyx.order,connection_id:"123",customer_reference:"demo",
+  status:"success",requirements_met:true,phone_numbers_count:1,phone_numbers:[item]};
+
+test("Twilio requires exact account, identifier, voice capability and assigned number",()=>{
+  assert.equal(checks.assess(twilio,line),"Matched");
+  for(const change of [{account_sid:"other"},{sid:"other"},{phone_number:telnyx.number},
+    {capabilities:{voice:false}},{capabilities:{voice:"true"}},{status:"released"}]){
+    assert.equal(checks.assess(twilio,{...line,...change}),"Review required");
+  }
+});
+test("Telnyx checks the complete single-number order and its individual line",()=>{
+  const check=patch=>checks.assess(telnyx,{data:{...order,...patch}});
+  assert.equal(check({}),"Matched");
+  assert.equal(check({status:"pending"}),"Pending");
+  for(const patch of [{id:"other"},{connection_id:"456"},{customer_reference:"other"},
+    {phone_numbers_count:2},{phone_numbers:[item,item]},{status:"failure"},{requirements_met:false},
+    ...[{status:"failed"},{requirements_met:false},{phone_number:twilio.number}].map(p=>({phone_numbers:[{...item,...p}]}))]){
+    assert.equal(check(patch),"Review required");
+  }
+});
+test("concurrent lookups coalesce for one binding only and failed reads can be retried",async()=>{
+  const calls=[];
+  const check=checks.makeChecker({
+    async readNumber(shop,account,sid){
+      calls.push([shop,account,sid]);
+      if(calls.length===1)throw Error("private error");
+      return line;
+    },
+    async readOrder(shop,id){calls.push([shop,id]);return {data:order}}
+  });
+  const first=check(twilio);
+  assert.equal(check({...twilio}),first);
+  assert.equal(await first,"Lookup unavailable");
+  assert.deepEqual(await Promise.all([check(twilio),check({...twilio,shop:"other"}),check(telnyx)]),
+    ["Matched","Matched","Matched"]);
+  assert.equal(calls.length,4);
+  assert.deepEqual(calls.at(-1),["fixture",telnyx.order]);
+  assert.equal(await check({...twilio,sid:""}),"Review required");
+  assert.equal(calls.length,4);
+});
+test("timeout aborts the original read and a late reply cannot overwrite the retry",async()=>{
+  const delayed=Promise.withResolvers();
+  let signal;
+  const check=checks.makeChecker({readNumber(shop,account,sid,abort){
+    if(signal)return Promise.resolve({...line,phone_number:telnyx.number});
+    signal=abort;
+    return delayed.promise;
+  }},10);
+  const first=check(twilio);
+  assert.equal(await first,"Lookup unavailable");
+  assert.ok(signal.aborted);
+  const retry=check(twilio);
+  delayed.resolve(line);
+  assert.equal(await retry,"Review required");
+  assert.equal(await first,"Lookup unavailable");
 });

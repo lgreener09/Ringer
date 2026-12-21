@@ -1,8 +1,9 @@
+import { assess, type Assignment, type Finding } from "./carrier-check";
 import { demo, providers } from "./phone-rehearsal";
 
 // Offline, single-month training data. No live numbers, clocks or carrier APIs.
 type Provider = keyof typeof providers;
-type Line = { number: string; provider: Provider; shop: string; assistant: string; enabled: boolean };
+type Line = { number: string; provider: Provider; shop: string; assistant: string; enabled: boolean; assignment: Finding };
 type Probe = { minute: number; up: boolean };
 type Attempt = { id: string; number: string; provider: Provider; seconds: number };
 type Entry = Attempt & { shop: string; minute: number; outcome: string; minutes: number; cents: number };
@@ -24,8 +25,8 @@ export function newDesk(): Desk {
   return {
     shop: demo.shop, minute: 0, entries: [],
     lines: [
-      { number: demo.line, provider: "twilio", shop: demo.shop, assistant: demo.shop, enabled: true },
-      { number: "+14165550143", provider: "telnyx", shop: demo.shop, assistant: demo.shop, enabled: true },
+      { number: demo.line, provider: "twilio", shop: demo.shop, assistant: demo.shop, enabled: true, assignment: "Matched" },
+      { number: "+14165550143", provider: "telnyx", shop: demo.shop, assistant: demo.shop, enabled: true, assignment: "Matched" },
     ],
     probes: { twilio: {minute: 0, up: true}, telnyx: {minute: 0, up: true} },
   };
@@ -50,6 +51,7 @@ export function route(s: Desk, event: Pick<Attempt, "number" | "provider">) {
   if (matches.length !== 1 || !s.shop || line.shop !== s.shop || line.assistant !== s.shop ||
       line.provider !== event.provider || !Object.hasOwn(providers, event.provider)) return "Unverified route";
   if (!line.enabled) return "Paused";
+  if (line.assignment !== "Matched") return "Verify assignment";
   const status = health(s, line.provider);
   if (status === "Unknown") return "Check required";
   return status === "Healthy" ? "Connected" : "Provider unavailable";
@@ -67,7 +69,29 @@ export function totals(s: Desk) {
   return { fixed, usage, minutes, total: fixed + usage };
 }
 
+// Exercise carrier response parsing with fixed examples. A fresh assignment
+// check never changes a paused line, a provider health result or a destination.
+type Scenario = "match" | "delay" | "mismatch";
+function sampleCheck(line: Line, scenario: Scenario): Finding {
+  const number = scenario === "mismatch" ? "+14165550199" : line.number;
+  const binding = { shop: line.shop, number: line.number };
+  if (line.provider === "twilio") {
+    const ref: Assignment = { ...binding, provider: "twilio", account: "AC"+"a".repeat(32), sid: "PN"+"b".repeat(32) };
+    return scenario === "delay" ? "Lookup unavailable" : assess(ref,{
+      account_sid: ref.account, sid: ref.sid, phone_number: number, status: "in-use", capabilities: { voice: true },
+    });
+  }
+  const ref: Assignment = { ...binding, provider: "telnyx", order: "00000000-0000-4000-8000-000000000001",
+    reference: "fixture-001", connection: "12345" };
+  return assess(ref,{ data: {
+    id: ref.order, record_type: "number_order", customer_reference: ref.reference, connection_id: ref.connection,
+    phone_numbers_count: 1, requirements_met: true, status: scenario === "delay" ? "pending" : "success",
+    phone_numbers: [{ phone_number: number, status: "success", requirements_met: true }],
+  }});
+}
+
 type Action =
+  | {type: "verify"; number: string; scenario: Scenario}
   | {type: "probe"; provider: Provider; up: boolean}
   | {type: "advance"}
   | {type: "toggle"; number: string}
@@ -81,6 +105,10 @@ export function operate(s: Desk, a: Action): Desk {
     case "probe":
       if (!Object.hasOwn(providers, a.provider)) return s;
       return { ...s, probes: { ...s.probes, [a.provider]: {minute: s.minute, up: a.up} } };
+    case "verify":
+      if (s.lines.filter(l => l.number === a.number).length !== 1) return s;
+      return { ...s, lines: s.lines.map(l => l.shop === s.shop && l.number === a.number
+        ? { ...l, assignment: sampleCheck(l,a.scenario) } : l) };
     case "toggle":
       if (s.lines.filter(l => l.number === a.number).length !== 1) return s;
       return { ...s, lines: s.lines.map(l => l.shop === s.shop && l.number === a.number

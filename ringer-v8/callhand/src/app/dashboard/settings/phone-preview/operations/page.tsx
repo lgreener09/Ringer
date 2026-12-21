@@ -39,6 +39,15 @@ export default function Operations() {
                 <button className="btn secondary" style={touch} onClick={()=>send({type:"probe",provider,up:false})}>Simulate outage</button>
                 <button className="btn secondary" style={touch} onClick={()=>send({type:"probe",provider,up:true})}>Simulate healthy check</button>
               </div>
+              <p role="status"><strong>Number assignment</strong> · {line.assignment}</p>
+              {line.assignment !== "Matched" && <p className="alert-box err">Hold this line. Check the original assignment before retrying. No replacement will be ordered.</p>}
+              <div className="row">
+                <button className="btn secondary" style={touch} onClick={()=>send({type:"verify",number:line.number,scenario:"delay"})}>
+                  {provider === "twilio" ? "Simulate timeout" : "Simulate pending order"}
+                </button>
+                <button className="btn secondary" style={touch} onClick={()=>send({type:"verify",number:line.number,scenario:"mismatch"})}>Simulate wrong number</button>
+                <button className="btn secondary" style={touch} onClick={()=>send({type:"verify",number:line.number,scenario:"match"})}>Simulate verified match</button>
+              </div>
               <p><strong>Route</strong> · {route(desk,line)==="Connected" ? "Ready for the shop assistant" : route(desk,line)}</p>
               <p className="muted">{money(rate.line)}/month + {money(rate.minute)}/min CAD</p>
               <div className="row">
