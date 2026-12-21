@@ -37,6 +37,9 @@ export default async function JobDetail({
     process.env.VAPI_SERVER_SECRET && job.customer?.phone && phoneKey(job.customer.phone)
     ? bookingCode(ctx.company.id, job.id, job.customer.phone) : null;
   const jobType = getJobType(getTradePack(ctx.company.trade_pack), job.job_type);
+  const minutes = job.scheduled_start && job.scheduled_end
+    ? (Date.parse(job.scheduled_end) - Date.parse(job.scheduled_start)) / 60_000
+    : jobType.duration_minutes;
   const canText = !ctx.preview && smsConfigured();
   const closed = job.status === "done" || job.status === "cancelled";
 
@@ -209,7 +212,10 @@ export default async function JobDetail({
 
           <section className="card stack">
             <h2>{job.scheduled_start ? "Reschedule" : "Book a time"}</h2>
-            <form action={rescheduleJob} className="stack">
+            <form key={JSON.stringify([job.scheduled_start, job.scheduled_end, tz])} action={rescheduleJob} className="stack">
+              <input type="hidden" name="original_start" value={job.scheduled_start ?? ""} />
+              <input type="hidden" name="original_end" value={job.scheduled_end ?? ""} />
+              <input type="hidden" name="original_zone" value={tz} />
               <input type="hidden" name="id" value={job.id} />
               <div className="field-grid">
                 <div>
@@ -221,7 +227,7 @@ export default async function JobDetail({
                   <input id="time" name="time" type="time" required step={900} defaultValue={job.scheduled_start ? formatInTimeZone(new Date(job.scheduled_start), tz, "HH:mm") : ""} />
                 </div>
               </div>
-              <p className="hint" style={{ margin: 0 }}>Takes about {jobType.duration_minutes} minutes. We&apos;ll check it doesn&apos;t overlap another job.</p>
+              <p className="hint" style={{ margin: 0 }}>{Number.isFinite(minutes) && minutes > 0 ? Math.ceil(minutes) + " minutes" : "Check duration"} · {tz}. We&apos;ll check for overlapping jobs.</p>
               <button className="btn secondary" type="submit">Save time</button>
             </form>
           </section>

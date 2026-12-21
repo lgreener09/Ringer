@@ -169,6 +169,12 @@ export async function rescheduleJob(fd: FormData) {
   if (job.status !== "new" && job.scheduled_start && Date.parse(job.scheduled_start) === +start) {
     redirect(`${back}?saved=1`);
   }
+  // Match the appointment the dispatcher saw, even if it changed before this request began.
+  if (fd.get("original_start") !== (job.scheduled_start ?? "") ||
+      fd.get("original_end") !== (job.scheduled_end ?? "") ||
+      fd.get("original_zone") !== ctx.company.timezone) {
+    redirect(`${back}?error=Appointment changed. Review the latest time before saving again.`);
+  }
   const end = new Date(+start + duration * 60_000).toISOString();
   // Overlap check that ignores this job itself (it may already sit near that slot).
   const { count, error: availabilityError } = await supabaseAdmin()

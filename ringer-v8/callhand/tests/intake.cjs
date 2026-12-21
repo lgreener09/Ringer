@@ -274,7 +274,10 @@ function dashboardMove(options={}) {
     getTradePack:()=>({}),getJobType:()=>({duration_minutes:60}),redirect:url=>{throw Error(url)},
     revalidatePath(){},sendCustomerText:async(_,kind)=>texts.push(kind)
   },"rescheduleJob");
-  const submit=()=>rescheduleJob(new Map([["id","job"],["date","2099-07-01"],["time","10:00"]]));
+  const form=new Map(Object.entries({id:"job",date:"2099-07-01",time:"10:00",
+    original_start:job.scheduled_start??"",original_end:job.scheduled_end??"",
+    original_zone:"America/Toronto",...options.original}));
+  const submit=()=>rescheduleJob(form);
   return {submit,writes,texts,bounds};
 }
 
@@ -300,4 +303,13 @@ test("first scheduling of an unbooked request still uses the trade default",asyn
   await assert.rejects(f.submit(),/saved=1/);
   assert.equal(f.writes[0].scheduled_end,"2099-07-01T15:00:00.000Z");
   assert.equal(f.writes[0].status,"scheduled");
+});
+
+test("an old dashboard tab cannot replace a changed appointment or silently reinterpret its timezone",async()=>{
+  for(const original of [{original_start:"2099-01-12T14:00:00Z"},{original_end:"2099-01-12T17:00:00Z"},
+      {original_zone:"America/Vancouver"},{original_start:""}]){
+    const f=dashboardMove({original});
+    await assert.rejects(f.submit(),/Appointment changed/);
+    assert.deepEqual([f.bounds,f.writes,f.texts],[[],[],[]]);
+  }
 });
