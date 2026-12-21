@@ -37,11 +37,20 @@ export async function setJobStatus(fd: FormData) {
   if (![status, previous].every((v) => (STATUSES as readonly string[]).includes(v))) {
     redirect(back + "?error=Refresh the job and choose a status again.");
   }
+  // A reschedule can leave the job status unchanged. Match the displayed interval too.
+  const start = fd.get("original_start");
+  const end = fd.get("original_end");
+  if (typeof start !== "string" || typeof end !== "string") {
+    redirect(back + "?error=Refresh the job before changing its status.");
+  }
   const supabase = await supabaseServer();
-  const { data, error } = await supabase.from("jobs").update({ status })
-    .eq("company_id", ctx.company.id).eq("id", id).eq("status", previous).select("status").maybeSingle();
+  let update = supabase.from("jobs").update({ status })
+    .eq("company_id", ctx.company.id).eq("id", id).eq("status", previous);
+  update = start ? update.eq("scheduled_start", start) : update.is("scheduled_start", null);
+  update = end ? update.eq("scheduled_end", end) : update.is("scheduled_end", null);
+  const { data, error } = await update.select("id,status").maybeSingle();
   if (error) redirect(back + "?error=Could not update job status. Refresh and try again.");
-  if (!data || data.status !== status) redirect(back + "?error=Job changed or unavailable. Check the current status.");
+  if (data?.id !== id || data.status !== status) redirect(back + "?error=Job changed or unavailable. Check the current status.");
   let submitted = false;
   if (!ctx.company.is_demo && (status === "dispatched" || status === "done")) {
     try {

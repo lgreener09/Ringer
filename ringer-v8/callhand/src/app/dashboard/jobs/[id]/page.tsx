@@ -68,6 +68,8 @@ export default async function JobDetail({
                 <input type="hidden" name="id" value={job.id} />
                 <input type="hidden" name="status" value={status} />
                 <input type="hidden" name="previous" value={job.status} />
+                <input type="hidden" name="original_start" value={job.scheduled_start ?? ""} />
+                <input type="hidden" name="original_end" value={job.scheduled_end ?? ""} />
                 <StatusButton label={label} tone={tone} />
               </form>
             ))}
