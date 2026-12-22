@@ -38,9 +38,9 @@ export function CrewMessage({ recipients, assigned, canText, message }: {
       </select>
     </div>
     {canText ? <label className="row">
-      <input key={selected} type="checkbox" name="notify" disabled={!worker} /> Text job details through Ringer when saving
+      <input key={selected} type="checkbox" name="notify" disabled={!worker || selected === assigned} /> Text job details when assigning a new crew member
     </label> : <small>Automatic texting is off here. You can still send the details from your own number.</small>}
-    <button className="btn secondary" type="submit">Save assignment</button>
+    <button className="btn secondary" type="submit" disabled={selected === assigned}>Save assignment</button>
     <details open={!canText}>
       <summary style={{ cursor: "pointer" }}>Preview job text</summary>
       <p style={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere", userSelect: "text" }}>{message}</p>

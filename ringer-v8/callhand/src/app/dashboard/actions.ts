@@ -93,45 +93,69 @@ export async function assignWorker(fd: FormData) {
   const id = str(fd, "id");
   const back = `/dashboard/jobs/${id}`;
   blockInPreview(ctx, back);
-  const workerId = str(fd, "worker_id") || null;
-  const supabase = await supabaseServer();
-  if (workerId) {
-    const { data: worker } = await supabase.from("workers").select("id").eq("id", workerId)
-      .eq("company_id", ctx.company.id).eq("active", true).maybeSingle();
-    if (!worker) redirect(back + "?error=Choose an active member of your crew.");
+  const selected = fd.get("worker_id");
+  const original = fd.get("original_worker");
+  const start = fd.get("original_start");
+  const end = fd.get("original_end");
+  const status = str(fd, "previous");
+  if (!id || typeof selected !== "string" || typeof original !== "string" ||
+      typeof start !== "string" || typeof end !== "string" || selected !== selected.trim() ||
+      !["new","scheduled","dispatched"].includes(status)) {
+    redirect(back + "?error=Refresh the open job before assigning a crew member.");
   }
-  const saved = await supabase.from("jobs").update({ worker_id: workerId }).eq("id", id)
-    .eq("company_id", ctx.company.id).select("id").single();
-  if (saved.error || !saved.data) redirect(back + "?error=Could not save assignment.");
-  let sms = "";
+  if (original === selected) redirect(back + "?error=Assignment unchanged. No message sent.");
+  const workerId = selected || null;
+  const supabase = await supabaseServer().catch(() => null);
+  if (!supabase) redirect(back + "?error=Crew unavailable. Refresh the job.");
+  if (workerId) {
+    let verified = false;
+    try {
+      const { data, error } = await supabase.from("workers").select("id,company_id,active").eq("id", workerId)
+        .eq("company_id", ctx.company.id).eq("active", true).maybeSingle();
+      verified = !error && data?.id === workerId && data.company_id === ctx.company.id && data.active === true;
+    } catch { /* Never save against an unverified roster. */ }
+    if (!verified) redirect(back + "?error=Could not verify an active crew member. Refresh the job.");
+  }
 
-  // Text the newly assigned worker the job card.
-  if (!ctx.company.is_demo && workerId && fd.get("notify")) {
+  // A second dispatcher or double submission must still match the displayed job.
+  let confirmed = false;
+  try {
+    let update = supabase.from("jobs").update({ worker_id: workerId })
+      .eq("id", id).eq("company_id", ctx.company.id).eq("status", status);
+    update = original ? update.eq("worker_id", original) : update.is("worker_id", null);
+    update = start ? update.eq("scheduled_start", start) : update.is("scheduled_start", null);
+    update = end ? update.eq("scheduled_end", end) : update.is("scheduled_end", null);
+    const { data, error } = await update.select("id,company_id,worker_id").maybeSingle();
+    confirmed = !error && data?.id === id && data.company_id === ctx.company.id && data.worker_id === workerId;
+  } catch { /* A lost response may follow a successful save. */ }
+  if (!confirmed) redirect(back + "?error=Assignment unconfirmed. Refresh and check the current crew before retrying.");
+  let sms = "";
+  if (!ctx.company.is_demo && workerId && fd.get("notify") === "on") {
     sms = "failed";
-    const { data: job } = await supabase
-      .from("jobs")
-      .select("id, urgency, job_type, summary, address, source, scheduled_start, customer:customers(name, phone), worker:workers(phone, active)")
-      .eq("id", id).eq("company_id", ctx.company.id).eq("worker_id", workerId)
-      .maybeSingle();
-    if (job) {
-      const j = job as unknown as {
-        id: string; urgency: Urgency; job_type: string | null; summary: string; address: string | null;
-        source: "call" | "email" | "manual"; scheduled_start: string | null;
-        customer: { name: string | null; phone: string | null } | null; worker: { phone: string; active: boolean } | null;
-      };
-      if (j.worker?.active) sms = await sendJobCard(j.worker.phone, {
-        id: j.id,
-        urgency: j.urgency,
-        jobTypeLabel: getJobType(getTradePack(ctx.company.trade_pack), j.job_type).label,
-        summary: j.summary,
-        customerName: j.customer?.name ?? null,
-        customerPhone: j.customer?.phone ?? null,
-        address: j.address,
-        scheduledStart: j.scheduled_start,
-        timezone: ctx.company.timezone,
-        source: j.source,
-      });
-    }
+    try {
+      const { data, error } = await supabase.from("jobs")
+        .select("id,company_id,status,urgency,job_type,summary,address,source,scheduled_start,scheduled_end,customer:customers(company_id,name,phone),worker:workers(id,company_id,phone,active)")
+        .eq("id", id).eq("company_id", ctx.company.id).eq("worker_id", workerId)
+        .maybeSingle();
+      const j = data as unknown as {
+        id: string; company_id: string; status: string; urgency: Urgency; job_type: string | null;
+        summary: string; address: string | null; source: "call" | "email" | "manual";
+        scheduled_start: string | null; scheduled_end: string | null;
+        customer: { company_id: string; name: string | null; phone: string | null } | null;
+        worker: { id: string; company_id: string; phone: string; active: boolean } | null;
+      } | null;
+      if (!error && j?.id === id && j.company_id === ctx.company.id && j.status === status &&
+          (j.scheduled_start ?? "") === start && (j.scheduled_end ?? "") === end &&
+          (j.customer === null || j.customer?.company_id === ctx.company.id) &&
+          j.worker?.id === workerId && j.worker.company_id === ctx.company.id && j.worker.active === true) {
+        sms = await sendJobCard(j.worker.phone, {
+          id: j.id, urgency: j.urgency,
+          jobTypeLabel: getJobType(getTradePack(ctx.company.trade_pack), j.job_type).label,
+          summary: j.summary, customerName: j.customer?.name ?? null, customerPhone: j.customer?.phone ?? null,
+          address: j.address, scheduledStart: j.scheduled_start, timezone: ctx.company.timezone, source: j.source,
+        });
+      }
+    } catch { /* Preserve the confirmed assignment. Never retry an uncertain notification here. */ }
   }
   revalidatePath("/dashboard", "layout");
   redirect(sms ? `${back}?sms=${sms}` : `${back}?saved=1`);

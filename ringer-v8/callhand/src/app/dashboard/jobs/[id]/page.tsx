@@ -31,7 +31,8 @@ export default async function JobDetail({
   const found = await getJob(ctx, id);
   if (!found) notFound();
   const { job, calls, threads, texts } = found;
-  const workers = (await listWorkers(ctx)).filter((w) => w.active || w.id === job.worker?.id);
+  const roster = await listWorkers(ctx).catch(() => null);
+  const workers = roster?.filter((w) => w.active || w.id === job.worker?.id) ?? [];
   const tz = ctx.company.timezone;
   const reference = ctx.company.is_demo && !ctx.preview && job.source === "call" &&
     process.env.VAPI_SERVER_SECRET && job.customer?.phone && phoneKey(job.customer.phone)
@@ -40,7 +41,7 @@ export default async function JobDetail({
   const minutes = job.scheduled_start && job.scheduled_end
     ? (Date.parse(job.scheduled_end) - Date.parse(job.scheduled_start)) / 60_000
     : jobType.duration_minutes;
-  const canText = !ctx.preview && smsConfigured();
+  const canText = !ctx.preview && !ctx.company.is_demo && smsConfigured();
   const closed = job.status === "done" || job.status === "cancelled";
 
   return (
@@ -195,7 +196,15 @@ export default async function JobDetail({
 
           <section className="card stack">
             <h2>Crew</h2>
+            {closed ? <p>Closed job · {job.worker?.name ?? "Unassigned"}</p> :
+              !roster || (job.worker && !workers.some(w => w.id === job.worker?.id)) ?
+              <div className="alert-box err" role="alert">Crew list unavailable. <Link href={`/dashboard/jobs/${job.id}`}>Reload job</Link></div> :
+              <>
             <form action={assignWorker} className="stack">
+              <input type="hidden" name="original_worker" value={job.worker?.id ?? ""} />
+              <input type="hidden" name="previous" value={job.status} />
+              <input type="hidden" name="original_start" value={job.scheduled_start ?? ""} />
+              <input type="hidden" name="original_end" value={job.scheduled_end ?? ""} />
               <input type="hidden" name="id" value={job.id} />
               <CrewMessage
                 key={job.worker?.id ?? "unassigned"}
@@ -210,6 +219,7 @@ export default async function JobDetail({
               />
             </form>
             {workers.length === 0 && <p className="muted" style={{ margin: 0 }}>No crew yet. <Link href="/dashboard/crew">Add your crew</Link>.</p>}
+              </>}
           </section>
 
           <section className="card stack">
