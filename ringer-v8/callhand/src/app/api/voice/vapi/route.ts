@@ -74,6 +74,14 @@ function reportCaller(msg: VapiMessage) {
   return numbers[0] && numbers.every(number => number === numbers[0]) ? numbers[0] : "";
 }
 
+// A second, conflicting caller field must not authorize a callback or
+// supply an identity for appointment management. Preserve strict caller ID format.
+function voiceCaller(msg: VapiMessage): string | undefined {
+  const raw = msg.call?.customer?.number ?? msg.customer?.number;
+  if (typeof raw !== "string" || !/^\+[1-9]\d{7,14}$/.test(raw)) return undefined;
+  return reportCaller(msg) === raw ? raw : undefined;
+}
+
 // Only set positive flags so delayed webhooks cannot undo an earlier observation.
 async function observe(company: CompanyRow, msg: VapiMessage, phase: "start" | "attempt" | "finish") {
   const ref = msg.call?.id;
@@ -136,7 +144,7 @@ export async function POST(req: Request) {
         });
       }
       const [throttled] = await Promise.all([shouldThrottle(company), observe(company,msg,"start")]);
-      return NextResponse.json({ assistant: buildAssistant(company, { throttled, callerNumber: msg.call?.customer?.number ?? msg.customer?.number }) });
+      return NextResponse.json({ assistant: buildAssistant(company, { throttled, callerNumber: voiceCaller(msg) }) });
     }
 
     case "tool-calls": {
@@ -236,7 +244,7 @@ async function runTool(company: CompanyRow, name: string, args: Record<string, s
 
   if (name === "manage_visit") {
     try {
-      return await manageVisit(company, args, msg.call?.customer?.number ?? msg.customer?.number,
+      return await manageVisit(company, args, voiceCaller(msg),
         msg.call?.id, msg.artifact?.messages ?? msg.artifact?.messagesOpenAIFormatted);
     } catch {
       return "Unable to verify the result. Do not claim success. Ask the shop for assistance.";
@@ -289,7 +297,7 @@ async function runTool(company: CompanyRow, name: string, args: Record<string, s
   if (name === "book_job") {
     const callback = typeof args.callback_number === "string" ? args.callback_number.trim() : "";
     const provided = callback === "caller_id"
-      ? validCallerId(msg.call?.customer?.number ?? msg.customer?.number)
+      ? validCallerId(voiceCaller(msg))
       : callback;
     const digits = provided?.replace(/\D/g, "") ?? "";
     const customerPhone = provided && /^\+?[\d ().-]+$/.test(provided)
@@ -298,7 +306,7 @@ async function runTool(company: CompanyRow, name: string, args: Record<string, s
     if (!customerPhone && args.urgency !== "emergency") {
       return "No job saved. Ask for the full callback number, confirm it and try again.";
     }
-    const callerNumber = msg.call?.customer?.number ?? msg.customer?.number ?? null;
+    const callerNumber = voiceCaller(msg) ?? null;
     const jobType = getJobType(pack, args.job_type);
     // Never turn an emergency intake into a scheduled visit, even with a model-supplied slot.
     if (args.urgency === "emergency" || !getPlan(company.plan).features.booking) args.slot_start = "";

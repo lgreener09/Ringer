@@ -13,6 +13,16 @@ begin
        and 'search_path=pg_catalog, public, pg_temp'=any(p.proconfig)
    ) then raise exception 'Unexpected execution context on %',f; end if;
  end loop;
+ -- Restores must not expose additional privileged routines to client roles.
+ if exists (
+   select from pg_catalog.pg_proc p
+   where p.pronamespace='public'::regnamespace and p.prosecdef
+     and (has_function_privilege('anon',p.oid,'execute') or
+          (has_function_privilege('authenticated',p.oid,'execute') and
+           p.oid not in ('public.create_company(text,text,text,text,text)'::regprocedure,
+                         'public.accept_terms(uuid,text)'::regprocedure,
+                         'public.is_member(uuid)'::regprocedure)))
+ ) then raise exception 'Unreviewed client access to a privileged public function'; end if;
  insert into auth.users(id) values(u),(other_user);
  perform set_config('request.jwt.claim.sub',u::text,true);
  set local role authenticated;

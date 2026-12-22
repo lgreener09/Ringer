@@ -1,4 +1,5 @@
 {
+  "git": { "deploymentEnabled": { "connect/provider-rehearsal-20261221": false } },
   "crons": [
     {
       "path": "/api/cron/reminders",

@@ -317,3 +317,24 @@ test("call history errors preserve independent review and the selected filter",a
     assert.doesNotMatch(markup,/empty state|private|untrusted/);
   }
 });
+
+test("overview outages keep independent emergency warnings and call review visible",async()=>{
+  for(const failed of [false,true]){
+    const Page=component("dashboard/page",{
+      "next/link":{default:"a"},"./call-review":{CallReview:()=>"Call review available"},
+      "@/lib/notify":{smsConfigured:()=>false},"./ui":{PageHead:()=>null},
+      "@/lib/dashboard/data":{
+        getCtx:async()=>({company:{id:"fixture",timezone:"America/Toronto"}}),
+        getOverview:async()=>{throw Error("private job details")},
+        emergencyDeliveryChecks:async()=>{if(failed)throw Error("private SMS details");return ["fixture-job"]}
+      }
+    });
+    const html=renderToStaticMarkup(await Page());
+    assert.match(html,/Job counts unavailable/);
+    assert.match(html,/Call review available/);
+    assert.match(html,/Texting is off/);
+    assert.match(html,failed?/SMS tracking unavailable/:/dashboard\/jobs\/fixture-job/);
+    assert.match(html,/jobs\?tab=open/);
+    assert.doesNotMatch(html,/private|0 open emergencies/);
+  }
+});

@@ -57,3 +57,20 @@ test("onboarding normalizes numbers and reuses a submitted setup request",async(
  assert.equal(rows.size,1);
  form.set("phone","123");await assert.rejects(create(form),/10-digit/);
 });
+
+test("ambiguous onboarding submissions cannot create a shop or accept terms",async()=>{
+ const src=fs.readFileSync("src/app/onboarding/page.tsx","utf8").split("export default async function")[0];
+ let reads=0;
+ const create=Function("redirect","supabaseServer",stripTypeScriptTypes(src).replace(/^import .*$/gm,"")+"\nreturn createCompany")(
+   url=>{throw Error(url)},async()=>{reads++});
+ const base={name:"Fixture",trade:"plumbing",phone:"4165550123",terms:"on",request:"b".repeat(32)};
+ for(const key of Object.keys(base)){
+   const form=new FormData();
+   for(const [k,v] of Object.entries(base))form.set(k,v);
+   form.append(key,"conflict");
+   await assert.rejects(create(form),/Reload the setup form/);
+   form.set(key,new Blob(["fixture"]),"fixture.txt");
+   await assert.rejects(create(form),/Reload the setup form/);
+ }
+ assert.equal(reads,0);
+});

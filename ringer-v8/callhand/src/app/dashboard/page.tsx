@@ -7,16 +7,12 @@ import { Empty, Icon, JobItem, PageHead, ThreadItem } from "./ui";
 
 export default async function Overview() {
   const ctx = await getCtx();
-  const [o, checks] = await Promise.all([getOverview(ctx), emergencyDeliveryChecks(ctx)]);
-  const pack = getTradePack(ctx.company.trade_pack);
-  const tz = ctx.company.timezone;
-  const setupLeft = o.setup.filter((s) => !s.done).length;
-  const percent = o.usage?.percent ?? 0;
-  const meterColor = percent >= 100 ? "var(--emergency)" : percent >= 80 ? "var(--urgent)" : "var(--brand)";
-
-  return (
-    <div className="stack-lg">
-      <PageHead title="Overview" sub="Your calls, bookings, and priorities at a glance." />
+  const [o, checks] = await Promise.all([
+    getOverview(ctx).catch(() => null),
+    emergencyDeliveryChecks(ctx).catch(() => null),
+  ]);
+  const deliveryAlerts = (
+    <>
       {!ctx.preview && !ctx.company.is_demo && !smsConfigured() && (
         <div className="alert-box err" role="status">
           Texting is off. Check open jobs here and call the crew directly for urgent work.
@@ -30,6 +26,33 @@ export default async function Overview() {
           <Link href={`/dashboard/jobs/${id}`}>Review job {id.slice(0, 8)}</Link>
         </div>
       ))}
+    </>
+  );
+  if (!o) {
+    return (
+      <div className="stack-lg">
+        <PageHead title="Overview" sub="Some records are unavailable." />
+        {deliveryAlerts}
+        <section className="card stack" role="alert">
+          <h2>Job counts unavailable</h2>
+          <p>Check open jobs and confirm urgent work directly with your crew before booking.</p>
+          <Link className="btn" style={{ minHeight: 44 }} href="/dashboard/jobs?tab=open">Review open jobs</Link>
+          <a className="btn secondary" style={{ minHeight: 44 }} href="/dashboard">Reload overview</a>
+        </section>
+        {!ctx.preview && <CallReview compact company={ctx.company.id} timezone={ctx.company.timezone}/>}
+      </div>
+    );
+  }
+  const pack = getTradePack(ctx.company.trade_pack);
+  const tz = ctx.company.timezone;
+  const setupLeft = o.setup.filter((s) => !s.done).length;
+  const percent = o.usage?.percent ?? 0;
+  const meterColor = percent >= 100 ? "var(--emergency)" : percent >= 80 ? "var(--urgent)" : "var(--brand)";
+
+  return (
+    <div className="stack-lg">
+      <PageHead title="Overview" sub="Your calls, bookings, and priorities at a glance." />
+      {deliveryAlerts}
       {o.openEmergencies > 0 && (
         <div className="alert-box err row" role="status" style={{ justifyContent: "space-between" }}>
           <strong>{o.openEmergencies} open {o.openEmergencies === 1 ? "emergency" : "emergencies"}</strong>

@@ -398,3 +398,21 @@ test("emergency monitoring deduplicates job warnings and rejects mismatched join
     {jobs:{...job,status:"cancelled"}},{jobs:{...job,id:"different"}}])
     assert.equal(await read([row,{...row,...patch}]),null);
 });
+
+test("conflicting caller IDs require an explicit callback before saving a routine request",async()=>{
+  const {phoneKey}=load("lib/voice/identity",{},"phoneKey");
+  const seen=[];
+  const {runTool,voiceCaller}=load("app/api/voice/vapi/route",{
+    phoneKey,getTradePack:()=>({}),validCallerId:n=>n,manageVisit:async(_,__,n)=>seen.push(n)
+  },"runTool, voiceCaller");
+  const message=number=>({call:{id:"fixture",customer:{number:"+14165550123"}},customer:{number}});
+  assert.equal(voiceCaller(message("(416) 555-0123")),"+14165550123");
+  for(const other of ["+14165550124","anonymous",42]){
+    const msg=message(other);
+    assert.equal(voiceCaller(msg),undefined);
+    const response=await runTool({},"book_job",{callback_number:"caller_id",urgency:"routine"},msg);
+    assert.match(response,/full callback number/);
+    await runTool({},"manage_visit",{},msg);
+  }
+  assert.deepEqual(seen,[undefined,undefined,undefined]);
+});

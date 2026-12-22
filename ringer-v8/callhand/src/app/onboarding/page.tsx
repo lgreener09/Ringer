@@ -23,6 +23,13 @@ function slugify(name: string): string {
 
 async function createCompany(formData: FormData) {
   "use server";
+  // A repeated field can give the owner and the server different values.
+  for (const key of ["name", "trade", "phone", "request", "terms"]) {
+    const values = formData.getAll(key);
+    if (values.length > 1 || values.some(value => typeof value !== "string")) {
+      redirect("/onboarding?error=" + setupErrors.request);
+    }
+  }
   const name = String(formData.get("name") ?? "").trim();
   const trade = String(formData.get("trade") ?? "plumbing");
   const phone = phoneKey(String(formData.get("phone") ?? "").trim());
