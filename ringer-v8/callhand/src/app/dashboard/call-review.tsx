@@ -19,7 +19,7 @@ export async function CallReview({ company, timezone, compact = false }: {
     .order("first_seen", { ascending: true }).order("id", { ascending: true }).limit(compact ? 1 : 20);
   }).catch(() => null);
   if (!result || result.error || !Array.isArray(result.data) || result.count == null || !Number.isSafeInteger(result.count) || result.count < 0 ||
-      result.data.some(row => typeof row?.id !== "string" || !row.id.trim() || row.company_id !== company) ||
+      result.data.some(row => typeof row?.id !== "string" || !row.id.trim() || row.id !== row.id.trim() || row.company_id !== company) ||
       new Set(result.data.map(row => row.id)).size !== result.data.length ||
       result.data.length !== Math.min(result.count, compact ? 1 : 20)) return <div role="alert" className="alert-box err">Call monitoring unavailable. Check your call logs directly.</div>;
   const { data, count } = result;
@@ -29,10 +29,13 @@ export async function CallReview({ company, timezone, compact = false }: {
     <Link href="/dashboard/calls">Review calls</Link>
   </div>;
   function displayTime(value: string) {
+    // Never infer server-local time for a call without an explicit offset.
+    if (typeof value !== "string" || !/(?:Z|[+-]\d{2}:\d{2})$/.test(value)) return "Time unavailable";
     const date = new Date(value);
-    if (!value || !Number.isFinite(+date)) return "Time unavailable";
+    if (!Number.isFinite(+date)) return "Time unavailable";
     try {
-      return new Intl.DateTimeFormat("en-CA", { timeZone: timezone, dateStyle: "medium", timeStyle: "short" }).format(date);
+      return new Intl.DateTimeFormat("en-CA", { timeZone: timezone, year: "numeric", month: "short", day: "numeric",
+        hour: "numeric", minute: "2-digit", timeZoneName: "shortOffset" }).format(date);
     } catch {
       return date.toISOString().slice(0,16).replace("T", " ") + " UTC";
     }
@@ -43,7 +46,7 @@ export async function CallReview({ company, timezone, compact = false }: {
     {data.map(row => <form key={row.id} action={reviewCall} className="spread" style={{flexWrap:"wrap",gap:10}}>
       <input type="hidden" name="id" value={row.id}/>
       <div style={{minWidth:0,overflowWrap:"anywhere"}}>
-        <strong>{Object.hasOwn(reasons, row.reason) ? reasons[row.reason] : "Call needs review"}</strong>
+        <strong>{typeof row.reason === "string" && Object.hasOwn(reasons, row.reason) ? reasons[row.reason] : "Call needs review"}</strong>
         <div>{typeof row.caller === "string" && fmtPhone(row.caller) || "Unknown number"} · {displayTime(row.first_seen)}</div>
       </div>
       <button className="btn secondary" style={{minHeight:44}}>Mark reviewed</button>

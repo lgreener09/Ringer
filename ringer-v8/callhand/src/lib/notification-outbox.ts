@@ -112,7 +112,6 @@ async function deliver(item: Alert) {
         (item.sid && item.sid !== msg.sid)) return unknown;
     if (typeof msg.status !== "string" || !msg.status.trim())
       return { ...unknown, sid: msg.sid };
-    if (msg.status === "delivered") return { ...skipped, status: "delivered", sid: msg.sid };
     if (["failed","undelivered","canceled"].includes(msg.status)) {
       // Never repeat a blocked or filtered message. Retry only known temporary failures.
       const code: unknown = msg.errorCode;
@@ -120,6 +119,11 @@ async function deliver(item: Alert) {
           code === "30001" || code === "30003")) return retry(item, msg.status);
       return { ...unknown, sid: msg.sid, status: "exhausted", last_error: msg.status };
     }
+    // Conflicting or unfamiliar receipts need review. Preserve the provider
+    // identifier and never submit a second message on this evidence.
+    if (msg.errorCode != null || !["accepted","scheduled","queued","sending","sent","delivered"].includes(msg.status))
+      return { ...unknown, sid: msg.sid };
+    if (msg.status === "delivered") return { ...skipped, status: "delivered", sid: msg.sid };
     return age >= 3600_000 ? { ...unknown, sid: msg.sid }
       : { ...skipped, status: "accepted", sid: msg.sid, delay: age < 120000 ? 60 : 300 };
   } catch (err) {

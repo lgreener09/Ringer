@@ -291,3 +291,25 @@ test("an ambiguous SMTP receipt requires manual verification instead of a blind 
   assert.equal(f.writes[0].last_error,"verify_manually");
   assert.equal(f.mail.length,1);
 });
+
+test("conflicting and unrecognized dispatch receipts retain the SID and request an escalation check",async()=>{
+  for(const [status,errorCode] of [["delivered",30003],["sent",30001],["queued","30003"],["delivered ",null],["unexpected",null]]){
+    for(const sid of [null,"SM1"]){
+      const f=fixture({item:{sid},reply:{sid:"SM1",status,errorCode}});
+      assert.deepEqual(await f.run(),{unknown:1});
+      assert.equal(f.writes[0].last_error,"verify_manually");
+      assert.equal(f.writes[0].sid,"SM1");
+      assert.equal(f.calls.length,1);
+      assert.equal(f.claims.length,2);
+      assert.equal(f.claims[1].p_limit,1);
+    }
+  }
+});
+test("clean in-flight receipts stay pollable and a clean delivery closes the alert",async()=>{
+  for(const status of ["accepted","scheduled","queued","sending","sent","delivered"]){
+    const f=fixture({reply:{sid:"SM1",status,errorCode:null}});
+    await f.run();
+    assert.equal(f.writes[0].status,status==="delivered"?"delivered":"accepted");
+    assert.equal(f.claims.length,1);
+  }
+});
