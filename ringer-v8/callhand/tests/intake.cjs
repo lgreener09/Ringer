@@ -91,11 +91,11 @@ test("manual demo intake never contacts notification providers",async()=>{
 test("daily reminders use shop dates over Toronto spring DST and exclude demos", async()=>{
   const sent=[];
   const jobs=["2027-03-14T04:59Z","2027-03-14T05:00Z","2027-03-15T03:59Z","2027-03-15T04:00Z"]
-    .map((scheduled_start,id)=>({scheduled_start,id,company_id:"a",customer:{company_id:"a"}}));
-  jobs.push({...jobs[1],id:4,company_id:"demo"});
+    .map((scheduled_start,id)=>({scheduled_start,id:String(id),company_id:"a",customer:{company_id:"a"}}));
+  jobs.push({...jobs[1],id:"4",company_id:"demo"});
   const shops=["a","demo"].map(id=>({id,is_demo:id==="demo",timezone:"America/Toronto"}));
   const db={from(){return this},select(){return this},eq(){return this},gte(){return this},lt(){return this},
-    limit:()=>({data:jobs}),in:()=>({data:shops})};
+    limit:()=>({data:jobs,count:jobs.length}),in:()=>({data:shops})};
   const {GET}=load("app/api/cron/reminders/route",{
     ...load("lib/voice/calendar",{},"shopCalendar"),
     Date:class extends Date{constructor(...args){super(...(args.length?args:["2027-03-13T17:15Z"]))}},
@@ -104,7 +104,7 @@ test("daily reminders use shop dates over Toronto spring DST and exclude demos",
   },"GET");
   assert.equal((await GET({})).status,401);
   assert.equal((await GET({allowed:true})).sent,2);
-  assert.deepEqual(sent,[1,2]);
+  assert.deepEqual(sent,["1","2"]);
 });
 test("manual appointments reject partial, past, invalid and skipped local times",()=>{
   const {localStart}=load("app/dashboard/actions",{
@@ -155,18 +155,18 @@ test("voice rejects a calendar date that rolls over into March",async()=>{
 
 test("reminders skip unrelated shops and continue after a provider exception",async()=>{
   const attempts=[];
-  const jobs=["b","a","a"].map((company_id,id)=>({id,company_id:"a",customer:{company_id},scheduled_start:"2027-03-14T15:00Z"}));
+  const jobs=["b","a","a"].map((company_id,id)=>({id:String(id),company_id:"a",customer:{company_id},scheduled_start:"2027-03-14T15:00Z"}));
   const db={from(){return this},select(){return this},eq(){return this},gte(){return this},lt(){return this},
-    limit:()=>({data:jobs}),in:()=>({data:[{id:"a",timezone:"America/Toronto"}]})};
+    limit:()=>({data:jobs,count:jobs.length}),in:()=>({data:[{id:"a",is_demo:false,timezone:"America/Toronto"}]})};
   const {GET}=load("app/api/cron/reminders/route",{
     ...load("lib/voice/calendar",{},"shopCalendar"),
     Date:class extends Date{constructor(...args){super(...(args.length?args:["2027-03-13T17:15Z"]))}},
     cronAuthorized:()=>true, supabaseAdmin:()=>db, isServiceActive:()=>true,
-    sendCustomerText:async(c,k,j)=>{attempts.push(j.id);if(j.id===1)throw Error("offline");return true},
+    sendCustomerText:async(c,k,j)=>{attempts.push(j.id);if(j.id==="1")throw Error("offline");return true},
     NextResponse:{json:(body,opts)=>({...body,...opts})}
   },"GET");
   assert.deepEqual(await GET({}),{status:503,sent:1,failed:2});
-  assert.deepEqual(attempts,[1,2]);
+  assert.deepEqual(attempts,["1","2"]);
 });
 
 test("active shop filters precede the inbox limit and errors surface",async()=>{
@@ -426,4 +426,54 @@ test("an interrupted call link keeps the emergency outcome and a replay repairs 
   assert.equal(links.length,2);
   assert.equal(links[0].job_id,links[1].job_id);
   assert.equal(Object.hasOwn(links[1],"from_number"),false);
+});
+
+async function reminderRun(rows, options={}) {
+  const attempts=[];
+  const jobs=rows.map(([id,scheduled_start])=>({id,scheduled_start,company_id:"a",customer:{company_id:"a"}}));
+  const shop={id:"a",timezone:"America/Toronto",is_demo:false};
+  const db={from(){return this},select(){return this},eq(){return this},gte(){return this},lt(){return this},
+    limit(){if(options.offline)throw Error("private");return {data:jobs,count:"count" in options?options.count:jobs.length}},
+    in(){return {data:options.shops??[shop]}}};
+  const {GET}=load("app/api/cron/reminders/route",{
+    ...load("lib/voice/calendar",{},"shopCalendar"),
+    Date:class extends Date{constructor(...args){super(...(args.length?args:["2027-11-06T17:05Z"]))}},
+    cronAuthorized:()=>true,supabaseAdmin:()=>db,isServiceActive:()=>true,
+    sendCustomerText:async(c,k,j)=>{attempts.push(j.id);return true},
+    NextResponse:{json:(body,opts)=>({...body,...opts})}
+  },"GET");
+  return {response:await GET({}),attempts};
+}
+
+test("reminders cover both local midnights of Toronto's 25-hour Sunday",async()=>{
+  const rows=[["before","2027-11-07T03:59Z"],["first","2027-11-07T04:00Z"],
+    ["last","2027-11-07T23:59:00.000000-05:00"],["after","2027-11-08T05:00Z"]];
+  assert.deepEqual(await reminderRun(rows),{response:{status:200,sent:2,failed:0},attempts:["first","last"]});
+});
+
+test("reminders skip conflicting visit copies and invalid timestamps while retaining an independent visit",async()=>{
+  const rows=[["same","2027-11-07T15:00Z"],["safe","2027-11-07T16:00Z"],["same","2027-11-07T17:00Z"],
+    ["local","2027-11-07T01:30:00"],["rollover","2027-11-06T24:00:00-04:00"]];
+  assert.deepEqual(await reminderRun(rows),{response:{status:503,sent:1,failed:4},attempts:["safe"]});
+});
+
+test("reminders distinguish truncated, empty and unreadable schedules",async()=>{
+  const rows=[["visit","2027-11-07T14:00Z"]];
+  assert.deepEqual(await reminderRun(rows,{count:3}),{response:{status:503,sent:1,failed:2},attempts:["visit"]});
+  assert.deepEqual(await reminderRun([]),{response:{sent:0},attempts:[]});
+  for(const options of [{count:null},{count:0},{count:1.5},{offline:true}]){
+    const {response,attempts}=await reminderRun(rows,options);
+    assert.equal(response.status,503);
+    assert.deepEqual(attempts,[]);
+    assert.doesNotMatch(JSON.stringify(response),/private/);
+  }
+});
+
+test("ambiguous shop identity never permits reminders",async()=>{
+  const shop={id:"a",timezone:"America/Toronto",is_demo:false};
+  for(const shops of [[],[shop,shop],[{...shop,is_demo:null}],[{...shop,id:"b"}]]){
+    const {response,attempts}=await reminderRun([["visit","2027-11-07T14:00Z"]],{shops});
+    assert.equal(response.status,503);
+    assert.deepEqual(attempts,[]);
+  }
 });
