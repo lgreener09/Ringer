@@ -41,7 +41,10 @@ test("onboarding normalizes numbers and reuses a submitted setup request",async(
  const {phoneKey}=load("lib/voice/identity",{},"phoneKey");
  const rows=new Map();
  const db={async rpc(_,v){if(rows.has(v.p_slug))return {error:{code:"23505"}};rows.set(v.p_slug,v);return {}},
- from(){return {select(){return this},eq(){return this},maybeSingle(){return {data:{id:"a"}}}}}};
+ from(table){assert.equal(table,"companies");let saved;
+   return {select(fields){assert.match(fields,/slug, name, trade_pack/);return this},
+     eq(key,slug){assert.equal(key,"slug");saved=rows.get(slug);return this},
+     maybeSingle(){return {data:saved?{id:"a",slug:saved.p_slug,name:saved.p_name,trade_pack:saved.p_trade_pack}:null}}}}};
  const create=Function("listTradePacks","phoneKey","redirect","supabaseServer","TERMS_VERSION",
  stripTypeScriptTypes(source).replace(/^import .*$/gm,"")+"\nreturn createCompany")(
  ()=>[{id:"plumbing"}],phoneKey,url=>{throw Error(url)},async()=>db,"test");
