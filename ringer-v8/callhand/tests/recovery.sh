@@ -37,6 +37,13 @@ for file in supabase/migrations/*.sql; do
   psql -X -v ON_ERROR_STOP=1 -f "$file" >/dev/null
 done
 psql -X -v ON_ERROR_STOP=1 <<'SQL'
+-- Preserve a membership across recovery using only disposable identities.
+insert into auth.users(id) values ('00000000-0000-4000-8000-000000000101'), ('00000000-0000-4000-8000-000000000102');
+begin;
+set local request.jwt.claim.sub = '00000000-0000-4000-8000-000000000101';
+set local role authenticated;
+select public.create_company('Recovery fixture','recovery-fixture','plumbing','+14165550124','fixture-v1');
+commit;
 insert into public.jobs(company_id,source,urgency,summary)
 select id,'call','routine','Restore fixture' from public.companies where slug='demo';
 insert into public.calls(company_id,job_id,vapi_call_id)
@@ -69,6 +76,25 @@ export PGDATABASE=restored
 test "$(psql -XAt -v ON_ERROR_STOP=1 -c "select count(*) from public.calls c join public.jobs j on c.job_id=j.id and c.company_id=j.company_id where c.vapi_call_id='fixture' and j.summary='Restore fixture'")" = 1
 verify_restored_database() {
   local database=$1 suite
+  psql -X -d "$database" -v ON_ERROR_STOP=1 <<'SQL'
+begin;
+do $
+declare shop uuid;
+begin
+  select id into strict shop from public.companies where slug='recovery-fixture';
+  perform set_config('request.jwt.claim.sub','00000000-0000-4000-8000-000000000101',true);
+  set local role authenticated;
+  if public.is_member(shop) is not true or not exists (
+    select from public.companies where id=shop and terms_accepted_by=auth.uid()
+  ) then raise exception 'Recovered owner lost access or terms attribution'; end if;
+  perform set_config('request.jwt.claim.sub','00000000-0000-4000-8000-000000000102',true);
+  if public.is_member(shop) is not false or exists (
+    select from public.companies where id=shop
+  ) then raise exception 'Unrelated identity gained recovered shop access'; end if;
+end $;
+rollback;
+SQL
+  echo "Recovered owner and unrelated identity checks passed on $database."
   for suite in table-access booking-windows call-review account-access meter; do
     psql -X -d "$database" -v ON_ERROR_STOP=1 -f "tests/$suite.sql"
   done
@@ -108,11 +134,15 @@ head -c 100 "$archive" > "$tmp/truncated"
 if age -d -i "$tmp/key" "$tmp/truncated" >/dev/null 2>&1; then exit 1; fi
 age -d -i "$tmp/key" "$archive" > "$tmp/app.dump"
 createdb appcheck
-# The synthetic fixture has an empty auth.users table. Restore external dependencies first.
+# Restore synthetic external identities first. The application export excludes auth.
 pg_dump --schema=auth -Fc restored > "$tmp/auth-fixture.dump"
 pg_restore --exit-on-error --dbname=appcheck "$tmp/auth-fixture.dump"
 psql -X -v ON_ERROR_STOP=1 -d appcheck -c 'create extension if not exists btree_gist; create extension if not exists pgcrypto;'
 pg_restore --list "$tmp/app.dump" > "$tmp/toc"
+if grep -Eq ' TABLE DATA auth users ' "$tmp/toc"; then
+  echo 'Unexpected auth data in the public export' >&2
+  exit 1
+fi
 # New databases already have public. Skip only its CREATE entry.
 sed -i '/ SCHEMA - public /d' "$tmp/toc"
 pg_restore --use-list="$tmp/toc" --exit-on-error --single-transaction --dbname=appcheck "$tmp/app.dump"
