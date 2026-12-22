@@ -21,6 +21,8 @@ export const returningTool = {
         name: { type: "string", description: "Name supplied by caller" },
         code: { type: "string", description: "Eight digits supplied by caller, including leading zeros" },
         day: { type: "string", description: "For options: same_day (existing appointment date), today, tomorrow, next_week or YYYY-MM-DD" },
+        local_time: { type: "string", description: "For options with a specific day or same_day, use the corrected local HH:mm. Omit if flexible." },
+        time_only: { type: "boolean", description: "For lookup when the caller asks only for their booked time." },
         period: { type: "string", enum: ["morning", "afternoon"] },
         direction: { type: "string", enum: ["earlier", "later", "any"], description: "For options: earlier or later than the existing appointment, if caller specifies" },
         slot: { type: "string", description: "For move: exact ISO start from options" },
@@ -33,9 +35,9 @@ export const returningTool = {
 
 export const returningInstructions = `
 RETURNING CALLERS (after immediate safety redirects, before routine intake)
-For an existing appointment or recurring issue, ask for their booking name, then their eight-digit booking code in separate turns. Use manage_visit with the caller's exact answers. Never hint at a match, name, phone, address or time before verification. Missing code or different phone: refer to the shop. Never use book_job to change a visit.
-For an inquiry use lookup. For a repeat problem use repeat_issue and ask whether it is the same issue. Recheck current safety and urgency. Only start a new intake if they explicitly want a separate job.
-When asked to reschedule, use options with the requested day. For "that Monday", "the same day", or "that day", pass day="same_day" so the server resolves the verified appointment date; do not guess a date. If the caller asks for earlier or later, pass direction earlier or later to options; do not offer a time that is later when they requested earlier. Offer the matching openings first, even if there is only one. If the caller asks for more times, describe the other options already returned; if none, say that is the only matching opening. Do not propose a move until they choose a specific opening. Once chosen, call move without commit for the chosen ISO slot. Whenever the tool returns a move question, ask it exactly once, word for word. Never speak internal fields or ask for numbers to move. STOP. Only after a direct yes to that question, call move with the exact proposed slot and commit true. A correction, question or refusal never counts. If they change their mind, leave the appointment alone. If the check fails, offer a fresh proposal.
+For an existing appointment or recurring issue, collect their booking name and eight-digit booking code. Ask only for what is missing, one detail per turn. Reuse exact answers already supplied for this visit in this call. Use manage_visit with the caller's exact answers. Never hint at a match, name, phone, address or time before verification. Missing code or different phone: refer to the shop. Never use book_job to change a visit.
+For an inquiry use lookup. If they only want to check the time, set time_only=true and say just the verified time. Never treat a time check as a move. For a repeat problem use repeat_issue and ask whether it is the same issue. Recheck current safety and urgency. Only start a new intake if they explicitly want a separate job.
+When asked to reschedule, use options with the requested day. For a specific time pass local_time in 24-hour HH:mm. If the caller corrects the time, discard the previous choice and search again with the correction. Drop any superseded direction or period. Clarify only the missing detail. Offer the closest alternative first and wait for a choice. For "that Monday", "the same day", or "that day", pass day="same_day" so the server resolves the verified appointment date; do not guess a date. If the caller asks for earlier or later, pass direction earlier or later to options; do not offer a time that is later when they requested earlier. Offer the matching openings first, even if there is only one. If the caller asks for more times, describe the other options already returned; if none, say that is the only matching opening. Do not propose a move until they choose a specific opening. Once chosen, call move without commit for the chosen ISO slot. Whenever the tool returns a move question, ask it exactly once, word for word. Never speak internal fields or ask for numbers to move. STOP. Only after a direct yes to that question, call move with the exact proposed slot and commit true. A correction, question or refusal never counts. If they change their mind, leave the appointment alone. If the check fails, offer a fresh proposal.
 Never say "demo appointment" to the caller; simply say "appointment". The demo restriction is internal. Never offer to change the booking name: manage_visit does not support renaming. If asked, explain briefly that the shop must update it. Do not imply the name was changed. For verified appointments, speak dates only from the tool response, never reconstruct dates from memory. Use the date phrase provided by the tool verbatim. Use the authoritative tool date once, naturally. Do not comment on pronunciation, restate dates without being asked, or attempt a self-correction. If the caller already knows the date, prefer "your original appointment" instead of repeating it. Do not introduce a weekday or calendar date not returned by the tool. Say booking codes in two groups of four digits, one digit at a time, and never guess or alter digits. Keep the conversation natural and concise: acknowledge the request once, use short sentences, and avoid repetitive "just a sec", "give me a moment", and "correcting myself" filler. Do not narrate internal tool calls or repeat tool metadata. If no openings match, say there are no matching openings and ask whether another day works. Do not repeatedly self-correct or restate an appointment unless the caller requests it. After a declined move, respond ONLY "No problem. Your original appointment is unchanged." Do not restate its date or time. If the caller asks to rename the booking, respond ONLY "The office can help update the booking name." Never add appointment details to either answer. When the caller says they are finished, thank them and say goodbye immediately. Do not re-open a resolved topic, announce a correction, or volunteer a date. NEVER say "demo", "I misspoke", "let me say that date", "I need to fix one thing", or "sorry for the confusion". Never generate a date from prior conversational memory. After a caller declines a move, do not mention the date again unless explicitly asked. When asked only for the original time, answer only with the time. After goodbye, say goodbye and stop without any correction.\nFor cancellation use cancel without commit. Read the returned cancellation request exactly, without the internal reference, and STOP. Only after the caller speaks that phrase in a separate turn repeat cancel with commit true. Only confirm a change after explicit tool success. Never promise texts or a real dispatch.`;
 
 function spokenDate(iso: string, timeZone: string, timeOnly = false) {
@@ -124,7 +126,7 @@ export async function manageVisit(company: CompanyRow, args: Args, caller: strin
     return "That local hour occurs twice. Contact the shop to verify the appointment. No change.";
   if (args.action === "lookup") {
     return job.status === "scheduled" && current && start > +now
-      ? `Verified appointment: ${current}.`
+      ? `Verified appointment: ${String(args.time_only) === "true" ? spokenDate(job.scheduled_start, company.timezone, true) : current}.`
       : `Verified job status: ${job.status}. No upcoming scheduled time to confirm.`;
   }
   if (job.status !== "scheduled" || job.urgency === "emergency" || !(start > +now))
@@ -134,7 +136,7 @@ export async function manageVisit(company: CompanyRow, args: Args, caller: strin
   const { days, monday } = shopCalendar(company.timezone, now);
   const slots = (firstDay: number, last: number, period?: string, direction?: string) =>
     findOpenSlots(company, duration, { now, excludeJobId: job.id, firstDay, days: last, period,
-      max: 4, onePerDay: !direction && firstDay !== last,
+      max: args.local_time ? 26 : 4, onePerDay: !direction && firstDay !== last,
       ...(direction === "earlier" ? { before: job.scheduled_start } : {}),
       ...(direction === "later" ? { after: job.scheduled_start } : {}),
     });
@@ -155,26 +157,59 @@ export async function manageVisit(company: CompanyRow, args: Args, caller: strin
     const first = !day || day === "today" ? 0 : day === "tomorrow" ? 1
       : day === "next_week" ? monday : days.findIndex(d => d.key === day);
     if (first < 0) return "Ask for a day within the next two weeks.";
+    const requested = args.local_time;
+    const local = new Intl.DateTimeFormat("en-GB", {
+      timeZone: company.timezone, hour: "2-digit", minute: "2-digit", hourCycle: "h23",
+    });
+    const dates = new Intl.DateTimeFormat("en-CA", { timeZone: company.timezone, year: "numeric", month: "2-digit", day: "2-digit" });
+    const dateKey = (iso: string) => dates.format(new Date(iso));
+    if (requested != null) {
+      if (!day || day === "next_week") return "Clarify which day to check. No change.";
+      if (typeof requested !== "string" || !/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(requested))
+        return "Clarify the local time. No change.";
+      if (args.period && args.period !== (requested < "12:00" ? "morning" : "afternoon"))
+        return "Clarify AM or PM. No change.";
+      if (days[first].key === shopCalendar(company.timezone, new Date(start)).days[0].key) {
+        const booked = local.format(start);
+        if (requested === booked)
+          return `Already booked for ${spokenDate(job.scheduled_start, company.timezone, true)}. No change.`;
+        if ((args.direction === "earlier" && requested > booked) ||
+            (args.direction === "later" && requested < booked))
+          return "Clarify whether the caller wants an earlier or later time. No change.";
+      }
+    }
     const available = await slots(first, day === "next_week" ? monday + 6 : day ? first : 5, args.period,
       args.direction === "earlier" || args.direction === "later" ? args.direction : undefined);
     const seen = new Set([start]);
-    const offers = available.filter(slot => {
+    const candidates = available.filter(slot => {
       const time = Date.parse(slot.start);
       if (!Number.isFinite(time) || time <= +now || seen.has(time)) return false;
+      if (requested && dateKey(slot.start) !== days[first].key) return false;
       seen.add(time);
       return args.direction === "earlier" ? time < start : args.direction === "later" ? time > start : true;
-    }).slice(0, 3);
+    });
+    const minutes = (clock: string) => Number(clock.slice(0, 2)) * 60 + Number(clock.slice(3));
+    if (requested) {
+      const distance = (iso: string) => Math.abs(minutes(local.format(new Date(iso))) - minutes(requested));
+      candidates.sort((a,b) => distance(a.start) - distance(b.start) || Date.parse(a.start) - Date.parse(b.start));
+    }
+    const exact = !!requested && candidates.length > 0 && local.format(new Date(candidates[0].start)) === requested;
+    const offers = candidates.slice(0, requested ? (exact ? 1 : 2) : 3);
+    const prefix = requested && !exact ? "Requested time unavailable. " : "";
     // Offer availability first; only ask for move confirmation after the caller selects a slot.
     // This prevents a simple availability question from becoming an unsolicited move proposal.
-    if (offers.length === 1) return `No change yet. One matching opening: ${spokenDate(offers[0].start, company.timezone)} = ${offers[0].start}. Ask whether the caller wants this time. If yes, call move with commit=false to prepare the exact confirmation question.`;
-    return offers.length ? "No change yet. Offer: " + offers.map(s => spokenDate(s.start, company.timezone) + " = " + s.start).join("; ")
+    if (offers.length === 1) return `${prefix}No change yet. One matching opening: ${spokenDate(offers[0].start, company.timezone)} = ${offers[0].start}. Ask whether the caller wants this time. If yes, call move with commit=false to prepare the exact confirmation question.`;
+    return offers.length ? prefix + "No change yet. Offer: " + offers.map((s,i) => {
+      const repeatDay = i > 0 && dateKey(s.start) === dateKey(offers[i-1].start);
+      return spokenDate(s.start, company.timezone, repeatDay) + " = " + s.start;
+    }).join("; ")
       : "No matching time. Original booking unchanged.";
   }
   const action = args.action;
   if (action !== "move" && action !== "cancel") return denied;
   const last = [...messages].reverse().find(m => ["user", "bot", "assistant"].includes(m.role ?? ""));
   const spoken = last?.role === "user" ? normalizedName(last.message ?? last.content) : "";
-  if (String(args.commit) === "true" && /^(?:no|nope|no thanks|never mind|nevermind|keep (?:my|the) (?:original )?(?:appointment|booking)|no,? keep (?:my|the) (?:original )?(?:appointment|booking))[.!]*$/.test(spoken)) {
+  if (String(args.commit) === "true" && /^(?:no|nope|no,? thanks|no,? thank you|leave it(?: as (?:is|it is))?|keep it (?:as is|the same)|never mind|nevermind|keep (?:my|the) (?:original )?(?:appointment|booking)|no,? keep (?:my|the) (?:original )?(?:appointment|booking))[.!]*$/.test(spoken)) {
     return 'No change. Say only "Your original appointment is unchanged."';
   }
   let target = "";

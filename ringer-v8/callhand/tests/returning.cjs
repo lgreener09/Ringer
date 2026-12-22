@@ -356,3 +356,66 @@ test("partial and mixed receipts never authorize a cancellation or move",async()
     }
   }
 });
+
+test("a verified time-only question answers without a date or move proposal",async()=>{
+  const {call,job}=fixture(), before={...job};
+  assert.equal(await call({time_only:true}),"Verified appointment: 2 PM.");
+  assert.match(await call({time_only:true,code:"bad"}),/couldn't verify/);
+  assert.match(await call(),/Thursday, December 17/);
+  assert.deepEqual(job,before);
+});
+
+test("a corrected returning caller time can select a later opening beyond the first four",async()=>{
+  const slots=[13,14,15,16,17,18].map(h=>"2026-12-18T"+h+":00:00.000Z");
+  const {call,job}=fixture({slots}), before={...job};
+  const ask=local_time=>call({action:"options",day:"tomorrow",local_time});
+  assert.match(await ask("10:00"),/10 AM/);
+  const corrected=await ask("13:00");
+  assert.match(corrected,/Friday, December 18, at 1 PM = 2026-12-18T18:00/);
+  assert.doesNotMatch(corrected,/10 AM|8 AM|Should I move/);
+  assert.deepEqual(job,before);
+});
+
+test("nearby options say a Toronto date once and exclude another day's exact clock",async()=>{
+  const {call}=fixture({slots:["2026-12-19T17:00:00.000Z","2026-12-18T14:00:00.000Z",
+    "2026-12-18T18:00:00.000Z","2026-12-18T16:00:00.000Z"]});
+  const result=await call({action:"options",day:"tomorrow",local_time:"12:00"});
+  assert.match(result,/unavailable.*11 AM.*1 PM/);
+  assert.equal(result.match(/December 18/g).length,1);
+  assert.doesNotMatch(result,/12 PM|9 AM|December 19/);
+});
+
+test("same-day requests for the booked time do not propose another appointment",async()=>{
+  const {call}=fixture();
+  assert.equal(await call({action:"options",day:"same_day",local_time:"14:00"}),"Already booked for 2 PM. No change.");
+});
+
+test("unclear corrected times prompt for just the missing or conflicting detail",async()=>{
+  const {call}=fixture();
+  const ask=extra=>call({action:"options",day:"same_day",local_time:"15:00",...extra});
+  assert.match(await ask({day:"next_week"}),/Clarify which day/);
+  assert.match(await ask({local_time:"25:00"}),/Clarify the local time/);
+  assert.match(await ask({period:"morning"}),/Clarify AM or PM/);
+  assert.match(await ask({direction:"earlier"}),/earlier or later/);
+});
+
+test("natural refusals end the proposed change without another readback",async()=>{
+  for(const action of ["move","cancel"]){
+    const {call,job}=fixture(), before={...job};
+    for(const reply of ["No, thank you.","Leave it as is.","Keep it the same!","No, thanks."]){
+      const result=await call({action,slot,commit:true},reply);
+      assert.match(result,/original appointment is unchanged/);
+      assert.doesNotMatch(result,/December|PM|AM|\?/);
+    }
+    assert.deepEqual(job,before);
+  }
+});
+
+test("returning tool exposes clock corrections and time checks without repeated intake",()=>{
+  const {returningInstructions,returningTool}=load("voice/returning",{},"returningInstructions,returningTool");
+  const props=returningTool.function.parameters.properties;
+  assert.equal(props.time_only.type,"boolean");
+  assert.equal(props.local_time.type,"string");
+  assert.match(returningInstructions,/Reuse exact answers/);
+  assert.match(returningInstructions,/discard the previous choice/);
+});
