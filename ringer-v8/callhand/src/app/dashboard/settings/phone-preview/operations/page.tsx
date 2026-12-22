@@ -22,19 +22,31 @@ export default function Operations() {
       <section className="card stack">
         <h2>Line health</h2>
         <p className="muted">Demo clock · {desk.minute} min. Checks expire after five minutes. Try an outage, then test each line. Calls stay on the number dialled.</p>
-        <button className="btn secondary" style={touch} onClick={()=>send({type:"advance"})}>Advance 5 minutes</button>
+        <div className="row">
+          <button className="btn secondary" style={touch} onClick={()=>send({type:"minute"})}>Advance 1 minute</button>
+          <button className="btn secondary" style={touch} onClick={()=>send({type:"advance"})}>Advance 5 minutes</button>
+        </div>
         <div className="grid-2">
           {lines.map(line=>{
             const provider = line.provider;
             const rate = sampleRates[provider];
             const status = health(desk,provider);
             const probe = desk.probes[provider];
+            const outage = desk.outages[provider];
             return <section className="card stack" key={line.number} style={{ minWidth: 0 }}>
               <h3>{providers[provider]}</h3>
               <p>{line.number} · {line.enabled ? "Enabled" : "Paused"}</p>
               <p className={"alert-box "+(status==="Healthy"?"ok":"err")} role="status">
                 {status} · {probe ? "Checked at minute "+probe.minute : "No check"}
               </p>
+              {outage && <div className="stack" role="status">
+                <strong>Outage open for {desk.minute - outage.since} min</strong>
+                <p>{status === "Recovering"
+                  ? probe?.minute === desk.minute
+                    ? "First check passed. Advance one minute before checking again."
+                    : "Run the second healthy check before the first expires."
+                  : "Keep the original line. Recovery requires two healthy checks 1 to 4 minutes apart."}</p>
+              </div>}
               <div className="row">
                 <button className="btn secondary" style={touch} onClick={()=>send({type:"probe",provider,up:false})}>Simulate outage</button>
                 <button className="btn secondary" style={touch} onClick={()=>send({type:"probe",provider,up:true})}>Simulate healthy check</button>

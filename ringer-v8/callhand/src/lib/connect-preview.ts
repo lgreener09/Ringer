@@ -12,6 +12,7 @@ export type Desk = {
   minute: number;
   lines: Line[];
   probes: Partial<Record<Provider, Probe>>;
+  outages: Partial<Record<Provider, { since: number }>>;
   entries: Entry[];
 };
 
@@ -23,7 +24,7 @@ export const sampleRates = {
 
 export function newDesk(): Desk {
   return {
-    shop: demo.shop, minute: 0, entries: [],
+    shop: demo.shop, minute: 0, entries: [], outages: {},
     lines: [
       { number: demo.line, provider: "twilio", shop: demo.shop, assistant: demo.shop, enabled: true, assignment: "Matched" },
       { number: "+14165550143", provider: "telnyx", shop: demo.shop, assistant: demo.shop, enabled: true, assignment: "Matched" },
@@ -34,9 +35,10 @@ export function newDesk(): Desk {
 
 export function health(s: Desk, provider: Provider) {
   const p = s.probes[provider];
-  if (!p || !Number.isSafeInteger(p.minute) || p.minute < 0 || p.minute > s.minute ||
+  if (!Number.isSafeInteger(s.minute) || !p || !Number.isSafeInteger(p.minute) || p.minute < 0 || p.minute > s.minute ||
       s.minute - p.minute >= 5 || typeof p.up !== "boolean") return "Unknown";
-  return p.up ? "Healthy" : "Unavailable";
+  if (!p.up) return "Unavailable";
+  return s.outages[provider] ? "Recovering" : "Healthy";
 }
 
 export function directory(s: Desk) {
@@ -53,6 +55,7 @@ export function route(s: Desk, event: Pick<Attempt, "number" | "provider">) {
   if (!line.enabled) return "Paused";
   if (line.assignment !== "Matched") return "Verify assignment";
   const status = health(s, line.provider);
+  if (status === "Recovering") return "Recovery pending";
   if (status === "Unknown") return "Check required";
   return status === "Healthy" ? "Connected" : "Provider unavailable";
 }
@@ -93,7 +96,7 @@ function sampleCheck(line: Line, scenario: Scenario): Finding {
 type Action =
   | {type: "verify"; number: string; scenario: Scenario}
   | {type: "probe"; provider: Provider; up: boolean}
-  | {type: "advance"}
+  | {type: "advance" | "minute"}
   | {type: "toggle"; number: string}
   | {type: "attempt"; event: Attempt}
   | {type: "reset"};
@@ -101,10 +104,22 @@ type Action =
 export function operate(s: Desk, a: Action): Desk {
   switch (a.type) {
     case "reset": return newDesk();
+    case "minute": return { ...s, minute: s.minute + 1 };
     case "advance": return { ...s, minute: s.minute + 5 };
-    case "probe":
-      if (!Object.hasOwn(providers, a.provider)) return s;
-      return { ...s, probes: { ...s.probes, [a.provider]: {minute: s.minute, up: a.up} } };
+    case "probe": {
+      const { provider, up } = a;
+      if (!Object.hasOwn(providers, provider) || typeof up !== "boolean") return s;
+      const outages = { ...s.outages };
+      const previous = s.probes[provider];
+      // Keep an outage open across expired probes. Only two distinct, fresh
+      // successes can close it. A duplicate click cannot count as confirmation.
+      if (!up) {
+        outages[provider] ??= { since: s.minute };
+      } else if (previous && health(s, provider) === "Recovering" && previous.minute < s.minute) {
+        delete outages[provider];
+      }
+      return { ...s, outages, probes: { ...s.probes, [provider]: {minute: s.minute, up} } };
+    }
     case "verify":
       if (s.lines.filter(l => l.number === a.number).length !== 1) return s;
       return { ...s, lines: s.lines.map(l => l.shop === s.shop && l.number === a.number

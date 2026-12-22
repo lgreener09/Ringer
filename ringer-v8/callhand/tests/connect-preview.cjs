@@ -38,7 +38,9 @@ test("a provider outage never routes a call to another line",()=>{
     assert.equal(history(blocked)[0].outcome,"Provider unavailable");
     assert.equal(totals(blocked).usage,0);
     assert.equal(route(down,s.lines[1-i]),"Connected");
-    assert.equal(route(probe(down,provider,true),s.lines[i]),"Connected");
+    const first=probe(down,provider,true);
+    assert.equal(route(first,s.lines[i]),"Recovery pending");
+    assert.equal(route(probe(operate(first,{type:"minute"}),provider,true),s.lines[i]),"Connected");
     assert.deepEqual(blocked.lines,s.lines);
   }
 });
@@ -123,13 +125,13 @@ test("connect operations fit six widths with active, failed and stale routes",{s
   const active=attempt(newDesk(),0);
   const down=attempt(probe(active,"telnyx",false),1,"blocked");
   const held=operate(down,{type:"verify",number:down.lines[1].number,scenario:"delay"});
-  const states=[active,held,operate(toggle(down,0),{type:"advance"})];
+  const states=[active,held,probe(down,"telnyx",true),operate(toggle(down,0),{type:"advance"})];
   const views=states.map(s=>screen(s).html).join("");
   const srcdoc=("<!doctype html><style>"+fs.readFileSync("src/app/globals.css","utf8")+"</style><main class='content'>"+views+"</main>").replaceAll("&","&amp;").replaceAll('"',"&quot;");
   const widths=[320,375,390,430,768,1280];
   const file=path.join(dir,"index.html");
   fs.writeFileSync(file,'<!doctype html>'+widths.map(w=>'<iframe width="'+w+'" height="1100" srcdoc="'+srcdoc+'"></iframe>').join("")+
-    '<script>window.onload=()=>{document.body.dataset.results=[...document.querySelectorAll("iframe")].map(f=>{const d=f.contentDocument;if(d.querySelectorAll("h1").length!==3)return "missing";if([...d.querySelectorAll("button,select")].some(e=>e.getBoundingClientRect().height<44))return "target";return [d.documentElement,...d.querySelectorAll(".card,button,.spread,.row")].some(e=>e.scrollWidth>e.clientWidth)?f.width:"ok"}).join(",")}</script>');
+    '<script>window.onload=()=>{document.body.dataset.results=[...document.querySelectorAll("iframe")].map(f=>{const d=f.contentDocument;if(d.querySelectorAll("h1").length!==4)return "missing";if([...d.querySelectorAll("button,select")].some(e=>e.getBoundingClientRect().height<44))return "target";return [d.documentElement,...d.querySelectorAll(".card,button,.spread,.row")].some(e=>e.scrollWidth>e.clientWidth)?f.width:"ok"}).join(",")}</script>');
   const html=execFileSync(chrome,["--headless","--disable-gpu","--disable-background-networking","--user-data-dir="+path.join(dir,"profile"),"--dump-dom",pathToFileURL(file).href],{encoding:"utf8",timeout:30000,maxBuffer:4000000,stdio:["ignore","pipe","pipe"]});
   assert.equal(html.match(/data-results="([^"]+)"/)?.[1],widths.map(()=>"ok").join(","));
 });
@@ -229,4 +231,62 @@ test("a reassigned line cannot be confirmed by an earlier in-flight lookup",asyn
   current=false;
   delayed.resolve({data:order});
   assert.equal(await pending,"Review required");
+});
+
+test("recovery rejects duplicate and expired checks, accepts gaps of one to four minutes",()=>{
+  for(const i of [0,1]){
+    const s=newDesk(), line=s.lines[i], p=line.provider;
+    const first=probe(probe(s,p,false),p,true);
+    for(const gap of [0,1,4,5,10]){
+      const next=probe({...first,minute:gap},p,true);
+      const confirmed=gap>=1 && gap<5;
+      assert.equal(health(next,p),confirmed?"Healthy":"Recovering");
+      assert.equal(route(next,line),confirmed?"Connected":"Recovery pending");
+      if(!confirmed){
+        const held=attempt(next,i);
+        assert.equal(totals(held).usage,0);
+        assert.equal(history(held)[0].outcome,"Recovery pending");
+      }
+    }
+  }
+});
+
+test("a fresh failure resets the streak without resetting outage age or other providers",()=>{
+  let s=probe(probe(newDesk(),"twilio",false),"telnyx",false);
+  s=probe(probe(s,"twilio",true),"telnyx",true);
+  s=operate(s,{type:"minute"});
+  s=probe(probe(s,"twilio",false),"telnyx",true);
+  assert.equal(s.outages.twilio.since,0);
+  assert.equal(route(s,s.lines[1]),"Connected");
+  s=probe(s,"twilio",true);
+  assert.equal(health(s,"twilio"),"Recovering");
+  s=operate(s,{type:"advance"});
+  assert.equal(health(s,"twilio"),"Unknown");
+  assert.equal(health(probe(s,"twilio",true),"twilio"),"Recovering");
+});
+
+test("recovery cannot unpause a line, repair a wrong assignment or replay held attempts",()=>{
+  let s=probe(newDesk(),"twilio",false);
+  s=attempt(probe(s,"twilio",true),0,"held");
+  s=operate(toggle(s,0),{type:"verify",number:s.lines[0].number,scenario:"mismatch"});
+  s=probe(operate(s,{type:"minute"}),"twilio",true);
+  assert.equal(health(s,"twilio"),"Healthy");
+  assert.equal(route(s,s.lines[0]),"Paused");
+  s=toggle(s,0);
+  assert.equal(route(s,s.lines[0]),"Verify assignment");
+  s=operate(s,{type:"verify",number:s.lines[0].number,scenario:"match"});
+  assert.equal(route(s,s.lines[0]),"Connected");
+  assert.equal(attempt(s,0,"held"),s);
+  assert.equal(totals(s).usage,0);
+});
+
+test("line controls explain the second check and clear only the recovered outage",()=>{
+  let s=screen(newDesk()).click("Simulate outage");
+  s=screen(s).click("Simulate healthy check");
+  assert.match(screen(s).html,/First check passed/);
+  s=screen(s).click("Advance 1 minute");
+  assert.match(screen(s).html,/Outage open for 1 min/);
+  s=screen(s).click("Simulate healthy check");
+  assert.doesNotMatch(screen(s).html,/Outage open/);
+  assert.equal(route(s,s.lines[0]),"Connected");
 });
