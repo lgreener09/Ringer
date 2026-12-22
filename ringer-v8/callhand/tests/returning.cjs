@@ -286,8 +286,11 @@ test("shops without visit management receive explicit change guidance and no loo
   for(const [is_demo,callerNumber,throttled,enabled] of [
     [false,caller,false,false],[true,undefined,false,false],[true,caller,true,false],[true,caller,false,true]
   ]){
-    const {model}=buildAssistant({...shop,name:"Fixture",is_demo},{callerNumber,throttled});
+    const {model,firstMessage}=buildAssistant({...shop,name:"Fixture",is_demo},{callerNumber,throttled});
+    assert.match(firstMessage,/AI receptionist.*recorded so the shop can review your request/);
     const instructions=model.messages[0].content;
+    assert.match(instructions,/objects to recording, stop intake/);
+    assert.match(instructions,/Never reuse the earlier date or slot/);
     assert.equal(model.tools.some(t=>t.function?.name==="manage_visit"),enabled);
     if(!enabled)assert.match(instructions,/Do not create a duplicate booking/);
     else assert.match(instructions,/Verified flow/);
@@ -503,4 +506,11 @@ test("a changed job priority requires a fresh move confirmation",async()=>{
   job.urgency="urgent";
   assert.match(await call({...args,commit:true},stale),/No change/);
   assert.match(await call({...args,commit:true},turns(await call(args))),/moved/);
+});
+
+test("invalid day or period corrections never widen a booking search",async()=>{
+  const {ask,searches}=availability();
+  for(const day of [42,[],{}, "  "])assert.match(await ask(undefined,day),/Clarify/);
+  for(const period of ["evening","am",["morning"]])assert.match(await ask(undefined,"tomorrow",period),/Clarify/);
+  assert.equal(searches.length,0);
 });

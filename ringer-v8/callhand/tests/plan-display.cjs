@@ -44,3 +44,21 @@ test("pilot dashboard uses the revised prices and keeps checkout hidden when unc
   for(const text of ["$79","$249","$499","25 of 500","Online checkout is not available yet"])assert.ok(html.includes(text),text);
   assert.doesNotMatch(html,/api\/billing\/(checkout|portal)/);
 });
+
+test("terms and privacy drafts identify the operator and publish one consistent retention rule",()=>{
+  const legal=renderModule("lib/legal.ts");
+  const terms=renderModule("lib/terms.ts");
+  assert.match(terms.TERMS_VERSION,/draft$/);
+  for(const page of ["privacy","terms"]){
+    const view=renderModule("app/"+page+"/page.tsx",{...deps,"@/lib/legal":legal,"@/lib/terms":terms});
+    const html=renderToStaticMarkup(view.default());
+    assert.ok(html.includes(legal.RETENTION));
+    assert.match(html,/within 30 days after service ends/);
+    assert.match(html,/Liam Greenhill, sole proprietor operating as RINGER/);
+    assert.match(html,/mailto:liam@getringer.ca/);
+    assert.match(html,/Draft for review/);
+    assert.doesNotMatch(html,/\[[^\]]+\]|24 months|Ringer Inc\./);
+    if(page==="privacy")assert.match(html,/Ohio/);
+    else assert.match(html,/href="\/privacy#providers"/);
+  }
+});

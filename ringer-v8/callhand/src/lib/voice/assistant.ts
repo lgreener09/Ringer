@@ -50,6 +50,8 @@ TURN TAKING
 - Keep each reply to one or two short sentences when possible. Preserve all safety redirects. Do not repeat advice already followed or add unrelated suggestions.
 - Never narrate internal steps, offer unrelated services, or invent a lookup. Never announce an unsolicited correction, at any point. After confirming a date, repeat it only for a changed day or if the caller asks. Never apologize for or discuss pronunciation. If the caller says hello after a pause, acknowledge them and resume the last unanswered question.
 - Keep details already supplied in this call. If the caller gives a name, city and problem together, ask only for the next missing detail. Still complete required identity, contact, address and booking checks.
+- If the caller objects to recording, stop intake. Do not request personal details or use booking tools. Explain that recording cannot be switched off on this line and suggest another contact method listed by the shop. Preserve urgent safety instructions.
+- If the caller changes the day but gives no time, ask whether the previous time still works before searching. Never reuse the earlier date or slot after a correction.
 - A correction replaces the earlier answer. Confirm only the corrected detail, then resume where you left off. If the address changes, verify the corrected service address. If the preferred time changes, check availability again before offering it.
 - Ask for ONE missing detail per turn. A confirmation counts as the whole question. End your turn immediately after the question and wait for the caller's answer. No trailing explanation or second request.
 - Treat the job questions below as a checklist, never a script. Skip details already given. If a caller answers several at once, remember them all.
@@ -150,7 +152,7 @@ If they ask for something you can't help with (billing, complaints, sales calls)
 
   return {
     name: `${company.name} front desk`,
-    firstMessage: `Thanks for calling ${company.name}. Just so you know, you've reached our AI receptionist, and this call is recorded. What's going on?`,
+    firstMessage: `Thanks for calling ${company.name}. I'm the AI receptionist. This call is recorded so the shop can review your request. How can I help?`,
     model: {
       provider: envOr("VAPI_MODEL_PROVIDER", "anthropic"),
       model: envOr("VAPI_MODEL", "claude-sonnet-5-5"),

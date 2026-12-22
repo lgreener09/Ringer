@@ -255,6 +255,10 @@ async function runTool(company: CompanyRow, name: string, args: Record<string, s
     const jobType = getJobType(pack, args.job_type);
     const now = new Date();
     const { days, monday, context } = shopCalendar(company.timezone, now);
+    if ((args.day != null && (typeof args.day !== "string" || !args.day.trim())) ||
+        (args.period != null && args.period !== "morning" && args.period !== "afternoon")) {
+      return "Clarify the requested day or time period. No availability checked.";
+    }
     const day = typeof args.day === "string" ? args.day.trim().toLowerCase() : "";
     const firstDay = !day || day === "today" ? 0 : day === "tomorrow" ? 1
       : day === "next_week" ? monday : days.findIndex(d => d.key === day);
