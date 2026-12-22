@@ -61,12 +61,18 @@ export interface CurrentCompany {
 
 /** Signed-in user's company, or redirect to login/onboarding. V1: one company per user. */
 export async function requireCompany(): Promise<{ company: CurrentCompany; userId: string; role: string }> {
-  const supabase = await supabaseServer();
-  const { data: auth } = await supabase.auth.getUser();
-  if (!auth.user) redirect("/login");
+  const unavailable = "/onboarding?error=shop-unavailable";
+  const supabase = await supabaseServer().catch(() => null);
+  if (!supabase) redirect(unavailable);
+  const session = await supabase.auth.getUser().catch(() => null);
+  if (session?.error?.name === "AuthSessionMissingError" || session?.error?.status === 401 || session?.error?.status === 403) redirect("/login");
+  if (!session?.data || session.error) redirect(unavailable);
+  const auth = session.data;
+  if (auth.user === null) redirect("/login");
+  if (typeof auth.user?.id !== "string" || !auth.user.id.trim() || auth.user.id.trim() !== auth.user.id)
+    redirect(unavailable);
 
   // Only a successful empty membership lookup should start onboarding.
-  const unavailable = "/onboarding?error=shop-unavailable";
   const membershipResult = await Promise.resolve(supabase
     .from("company_members")
     .select("company_id,role")
@@ -76,7 +82,8 @@ export async function requireCompany(): Promise<{ company: CurrentCompany; userI
   if (!membershipResult || membershipResult.error) redirect(unavailable);
   const membership = membershipResult.data;
   if (membership === null) redirect("/onboarding");
-  if (!membership?.company_id) redirect(unavailable);
+  if (typeof membership?.company_id !== "string" || !membership.company_id.trim() ||
+      membership.company_id.trim() !== membership.company_id) redirect(unavailable);
 
   const shopResult = await Promise.resolve(supabase
     .from("companies")

@@ -187,7 +187,8 @@ function overviewFixture(failures=[],mixed=[]) {
       in(key,values){request.statuses=values;return this},
       order(){return this},limit(){return this},gte(){return this},lt(){return this},
       async throwOnError(){
-        if(failures.includes(table))throw Error("private failure");
+        if(failures.includes(table) || (table==="jobs" && failures.includes(request.statuses.includes("new") ?
+          "open" : request.statuses.includes("done") ? "history" : "today")))throw Error("private failure");
         const row={company_id:"fixture",id:"demo",created_at:new Date().toISOString()};
         if(mixed.includes(table))return {data:[row,{...row,company_id:"other"}]};
         if(table==="jobs")return {data:request.statuses.includes("new")?
@@ -375,4 +376,53 @@ test("emergency contact setup follows dispatch priority and rejects the shop's A
   assert.equal(step("bad",owner).href,"/dashboard/settings#oncall");
   assert.equal(step(company.ai_phone_number,owner).done,false);
   assert.equal(step(" +14165550144 ",null).done,true);
+});
+
+test("onboarding routes session outages to recovery and signed-out users to login before membership lookup",async()=>{
+  const src=stripTypeScriptTypes(server.slice(server.indexOf("export async function requireCompany"))).replace("export ","");
+  const check=Function("supabaseServer","redirect",src+"\nreturn requireCompany");
+  await assert.rejects(check(async()=>{throw Error("private")},redirect)(),/shop-unavailable/);
+  for(const [response,route] of [
+    [Error("private"),/shop-unavailable/],[{},/shop-unavailable/],
+    [{data:{user:{id:" "}}},/shop-unavailable/],
+    [{data:{user:null},error:{status:503}},/shop-unavailable/],
+    [{data:{user:null}},/login/],[{error:{name:"AuthSessionMissingError"}},/login/],
+    [{error:{status:401}},/login/]
+  ]){
+    let reads=0;
+    const db={auth:{async getUser(){if(response instanceof Error)throw response;return response}},
+      from(){reads++;throw Error("unexpected query")}};
+    await assert.rejects(check(async()=>db,redirect)(),route);
+    assert.equal(reads,0);
+  }
+  for(const company_id of [" "," shop",42])
+    await assert.rejects(access({data:{company_id}},{data:{id:company_id}}),/shop-unavailable/);
+});
+
+test("schedule and history outages preserve open emergencies and show independent mobile recovery actions",async()=>{
+  for(const failures of [["today"],["history"],["today","history"]]){
+    const {api,ctx}=overviewFixture(failures);
+    const o=await api.getOverview(ctx);
+    const history=failures.includes("history"), today=failures.includes("today");
+    assert.equal(o.jobsBookedToday,history?null:1);
+    assert.equal(o.week.emergencies,history?null:1);
+    assert.equal(o.week.booked,history?null:0);
+    assert.deepEqual(o.todaysJobs,today?null:[]);
+    const blank=()=>null;
+    const Page=component("dashboard/page",{
+      "next/link":{default:"a"},"./call-review":{CallReview:blank},"@/lib/notify":{smsConfigured:()=>true},
+      "@/lib/dashboard/data":{getCtx:async()=>ctx,getOverview:async()=>o,emergencyDeliveryChecks:async()=>[]},
+      "@/lib/trade-packs":{getTradePack:()=>({})},
+      "./ui":{Empty:({title})=>title,PageHead:blank,JobItem:()=>"Visible callback",ThreadItem:blank,Icon:blank}
+    });
+    const html=renderToStaticMarkup(await Page());
+    assert.match(html,/Visible callback/);
+    assert.match(html,/1 open emergency/);
+    assert.equal(html.includes("Nothing booked today"),!today);
+    assert.equal(html.includes("Schedule unavailable"),today);
+    assert.equal(html.includes("Job history unavailable"),history);
+    assert.equal(html.includes("Reload overview"),history);
+    assert.match(html,/min-height:44px/);
+    assert.doesNotMatch(html,/private failure|Job counts unavailable/);
+  }
 });

@@ -63,6 +63,10 @@ export default async function Overview() {
       {o.callsToday === null && <div role="alert" className="alert-box err">
         Call counts unavailable. <Link href="/dashboard/calls">Check recent calls</Link>
       </div>}
+      {o.jobsBookedToday === null && <div role="alert" className="alert-box err stack">
+        Job history unavailable. New job and weekly job totals are incomplete.
+        <a className="btn secondary" style={{ minHeight: 44, whiteSpace: "normal" }} href="/dashboard">Reload overview</a>
+      </div>}
       <div className="stats">
         <div className="stat">
           <div className="stat-label">Calls answered today</div>
@@ -70,7 +74,7 @@ export default async function Overview() {
         </div>
         <div className="stat">
           <div className="stat-label">New jobs today</div>
-          <div className="stat-value">{o.jobsBookedToday}</div>
+          <div className="stat-value">{o.jobsBookedToday ?? "—"}</div>
         </div>
         <Link href="/dashboard/jobs?tab=open" className="stat emergency-link">
           <div className="stat-label">Open emergencies</div>
@@ -113,10 +117,15 @@ export default async function Overview() {
           <section>
             <div className="card-head">
               <h2>Today&apos;s schedule</h2>
-              <Link href="/dashboard/jobs?tab=today">See all ({o.todaysJobs.length})</Link>
+              {o.todaysJobs !== null && <Link href="/dashboard/jobs?tab=today">See all ({o.todaysJobs.length})</Link>}
             </div>
             <div className="list">
-              {o.todaysJobs.length ? (
+              {o.todaysJobs === null ? (
+                <div className="alert-box err stack" role="alert">
+                  Schedule unavailable. Check today’s jobs before booking.
+                  <Link className="btn secondary" style={{ minHeight: 44, whiteSpace: "normal" }} href="/dashboard/jobs?tab=today">Check today’s jobs</Link>
+                </div>
+              ) : o.todaysJobs.length ? (
                 o.todaysJobs.map((j) => <JobItem key={j.id} job={j} tz={tz} pack={pack} />)
               ) : (
                 <Empty title="Nothing booked today">New bookings show up here as calls and emails come in.</Empty>
@@ -131,8 +140,8 @@ export default async function Overview() {
             <dl className="dl" style={{ gridTemplateColumns: "1fr auto" }}>
               <dt>Calls answered</dt><dd><strong>{o.week.calls ?? "—"}</strong></dd>
               <dt>After-hours calls</dt><dd><strong>{o.week.afterHours ?? "—"}</strong></dd>
-              <dt>Jobs booked</dt><dd><strong>{o.week.booked}</strong></dd>
-              <dt>Emergency requests</dt><dd><strong>{o.week.emergencies}</strong></dd>
+              <dt>Jobs booked</dt><dd><strong>{o.week.booked ?? "—"}</strong></dd>
+              <dt>Emergency requests</dt><dd><strong>{o.week.emergencies ?? "—"}</strong></dd>
             </dl>
           </section>
 

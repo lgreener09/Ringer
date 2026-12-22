@@ -257,14 +257,14 @@ export async function getUsage(ctx: Ctx): Promise<Usage> {
 
 export interface Overview {
   callsToday: number | null;
-  jobsBookedToday: number;
+  jobsBookedToday: number | null;
   openEmergencies: number;
   needsCallback: Job[];
   emailsNeedingReply: Thread[] | null;
-  todaysJobs: Job[];
+  todaysJobs: Job[] | null;
   usage: Usage | null;
   setup: { label: string; done: boolean; href: string }[];
-  week: { calls: number | null; afterHours: number | null; booked: number; emergencies: number };
+  week: { calls: number | null; afterHours: number | null; booked: number | null; emergencies: number | null };
 }
 
 // A cleared inbox can still have a history. Only request a count for the active shop.
@@ -323,7 +323,7 @@ export async function getOverview(ctx: Ctx): Promise<Overview> {
 
   const [openJobs, todaysJobs, calls, threads, workers, usage, email] = await Promise.all([
     listJobs(ctx, "open"),
-    listJobs(ctx, "today"),
+    listJobs(ctx, "today").catch(() => null),
     listCalls(ctx, "all").catch(() => null),
     listThreads(ctx, "attention").catch(() => null),
     getPlan(ctx.company.plan).features.jobCardsToCrew ? listWorkers(ctx, false).catch(() => null) : [],
@@ -334,22 +334,23 @@ export async function getOverview(ctx: Ctx): Promise<Overview> {
   const c = ctx.company;
   const weekAgo = Date.now() - 7 * 24 * 3600_000;
   const weekCalls = calls?.filter((k) => new Date(k.created_at).getTime() >= weekAgo);
-  const allJobs = ctx.preview ? previewData().jobs : [...openJobs, ...(await listJobs(ctx, "done"))];
-  const weekJobs = allJobs.filter((j) => new Date(j.created_at).getTime() >= weekAgo);
+  const history = ctx.preview ? [] : await listJobs(ctx, "done").catch(() => null);
+  const allJobs = ctx.preview ? previewData().jobs : history === null ? null : [...openJobs, ...history];
+  const weekJobs = allJobs?.filter((j) => new Date(j.created_at).getTime() >= weekAgo);
 
   return {
     week: {
       calls: weekCalls?.length ?? null,
       afterHours: weekCalls?.filter((k) => isAfterHours(k.created_at, c.timezone, c.business_hours)).length ?? null,
-      booked: weekJobs.filter((j) => j.status !== "cancelled" && j.scheduled_start).length,
-      emergencies: weekJobs.filter((j) => j.urgency === "emergency").length,
+      booked: weekJobs?.filter((j) => j.status !== "cancelled" && j.scheduled_start).length ?? null,
+      emergencies: weekJobs?.filter((j) => j.urgency === "emergency").length ?? null,
     },
     callsToday: calls?.filter((k) => inToday(k.created_at)).length ?? null,
-    jobsBookedToday: allJobs.filter((j) => j.status !== "cancelled" && inToday(j.created_at)).length,
+    jobsBookedToday: allJobs?.filter((j) => j.status !== "cancelled" && inToday(j.created_at)).length ?? null,
     openEmergencies: openJobs.filter((j) => j.urgency === "emergency").length,
     needsCallback: openJobs.filter((j) => !j.scheduled_start && j.status === "new"),
     emailsNeedingReply: threads,
-    todaysJobs: todaysJobs.filter((j) => j.status !== "cancelled"),
+    todaysJobs: todaysJobs?.filter((j) => j.status !== "cancelled") ?? null,
     usage,
     setup: setupSteps(c, calls, workers, email),
   };
