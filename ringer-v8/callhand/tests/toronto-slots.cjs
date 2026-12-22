@@ -14,9 +14,9 @@ const schedule = source("scheduling");
 function search(date, hours, data = [], options = {}) {
   const query = {
     from(table) { assert.equal(table, "jobs"); return this; },
-    select() { return this; },
+    select(fields, opts) { assert.equal(opts.count, "exact"); return this; },
     eq(key, value) { assert.equal(key, "company_id"); assert.equal(value, "shop"); return this; },
-    in() { return this; }, gte() { return this; }, lte() { return { data, error: null }; }
+    in() { return this; }, gte() { return this; }, lte() { return { data, count: data?.length ?? null, error: null }; }
   };
   const scope = { shopCalendar, addDays, addMinutes, fromZonedTime, formatInTimeZone, supabaseAdmin: () => query };
   const find = Function(...Object.keys(scope), schedule + "\nreturn findOpenSlots")(...Object.values(scope));
