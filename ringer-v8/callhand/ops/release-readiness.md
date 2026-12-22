@@ -4,10 +4,11 @@ Hold paid onboarding until each item has dated evidence for the candidate commit
 
 ## Offline review
 
-- [ ] Run `node ops/release-check.cjs` from callhand. Exit 1 identifies blockers. Exit 0 checks only file presence, draft markers, terms version and the retry schedule.
+- [ ] Run `node ops/release-check.cjs` from callhand. Exit 1 identifies blockers. Exit 0 checks only file presence, draft markers, terms version and the three scheduled routes and their timing.
 - [ ] Verify the candidate SHA against GitHub Actions. Require passing tests, build and mobile checks. Keep rehearsal branch deployments disabled.
 - [ ] With a synthetic shop, repeat signup after a lost response. Confirm one shop, correct owner and hours. Test a broken on-call number with a valid owner. Setup should stay incomplete until corrected or cleared. Check the owner fallback. Number format alone cannot prove routing.
 - [ ] Simulate a failed emergency dispatch. Check a matched SMTP receipt, a rejected message pending retry and an ambiguous receipt marked unknown for manual review. Confirm a cancelled or downgraded job suppresses stale escalation.
+- [ ] Verify the weekly report response counts. Investigate any nonzero `failed` count even on HTTP 200. Reconcile individual outcomes before any replay. `sent` measures provider acceptance only.
 
 ## Manual gates before launch
 

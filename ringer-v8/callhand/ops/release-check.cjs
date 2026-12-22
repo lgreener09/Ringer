@@ -19,9 +19,20 @@ function inspect(read) {
   if (!version?.trim() || /draft/i.test(version)) holds.push("Terms version missing or draft");
   try {
     const { crons } = JSON.parse(file("vercel.json"));
-    const entries = crons.filter(c => c.path === "/api/cron/notification-retries");
-    if (entries.length !== 1 || entries[0].schedule !== "* * * * *")
-      holds.push("Expected exactly one notification retry schedule every minute");
+    const expected = new Map([
+      ["/api/cron/notification-retries", "* * * * *"],
+      ["/api/cron/reminders", "5 17 * * *"],
+      ["/api/cron/weekly-report", "0 13 * * 1"],
+    ]);
+    if (!Array.isArray(crons) || crons.some(c => !expected.has(c?.path))) {
+      holds.push("Unexpected or invalid scheduled route");
+    } else {
+      for (const [route, schedule] of expected) {
+        const matches = crons.filter(c => c.path === route);
+        if (matches.length !== 1 || matches[0].schedule !== schedule)
+          holds.push("Missing, duplicate or changed schedule for " + route);
+      }
+    }
   } catch {
     holds.push("Invalid cron configuration");
   }
