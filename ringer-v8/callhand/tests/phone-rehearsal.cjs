@@ -328,3 +328,47 @@ test("all six simulations require verified pickup, including voicemail recovery"
   }
   assert.match(boardHtml(b),/Ready · 6/);
 });
+
+const tick=board=>queue.updateBoard(board,{type:"hour"});
+const delayed=board=>queue.rankedRows(board).filter(row=>row.stalled);
+
+test("delay flags start exactly at four or 24 hours and exclude verified shops",()=>{
+  const start=queue.newBoard();
+  for(const shop of start.shops){
+    const status=queue.describe(shop.setup).status;
+    const limit=status==="issue"?4:24;
+    const b={...start,hour:50};
+    const sample={...shop,since:51-limit};
+    assert.equal(queue.inspectShop(b,sample).stalled,false);
+    assert.equal(queue.inspectShop(tick(b),sample).stalled,status!=="ready");
+  }
+  assert.equal(delayed({...start,hour:1000}).length,5);
+});
+
+test("stalled view ranks issues first, then longest waits, without changing the examples",()=>{
+  const start=queue.newBoard(), b=tick(start);
+  assert.equal(delayed(start).length,2);
+  assert.equal(b.shops,start.shops);
+  assert.deepEqual(delayed(b).map(r=>r.shop.setup.phase),["failed","guide","pending"]);
+  const html=boardHtml(filterBoard(b,"stalled"));
+  assert.match(html,/Demo hour 1 · 3 stalled/);
+  assert.equal((html.match(/<article/g)||[]).length,3);
+  assert.ok(html.indexOf("Cedar Pipeworks")<html.indexOf("Parkside Mechanical"));
+  assert.doesNotMatch(html,/Blue Spruce Plumbing|Birch Drain Service/);
+  assert.deepEqual(queue.updateBoard(b,{type:"reset"}),start);
+});
+
+test("only successful progress restarts the affected timer and removes that stall",()=>{
+  const b=filterBoard(tick(queue.newBoard()),"stalled");
+  const hidden=b.shops.find(shop=>shop.setup.phase==="signup");
+  assert.equal(nextShop(b,hidden),b);
+  const pending=delayed(b).find(row=>row.status==="pending").shop;
+  const after=nextShop(b,pending);
+  const row=queue.rankedRows(after).find(r=>r.shop.name===pending.name);
+  assert.equal(row.hours,0);
+  assert.equal(row.status,"waiting");
+  assert.equal(row.stalled,false);
+  assert.equal(nextShop(after,pending),after);
+  assert.deepEqual(delayed(after),delayed(b).filter(r=>r.shop!==pending));
+  assert.equal(delayed({...after,hour:after.hour+24}).some(r=>r.shop===row.shop),true);
+});

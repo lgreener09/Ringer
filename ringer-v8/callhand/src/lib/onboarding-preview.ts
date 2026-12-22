@@ -1,34 +1,34 @@
 import { advance, demoActive, initial } from "./phone-rehearsal";
 
 type Setup = typeof initial;
-type Shop = { name: string; setup: Setup };
+type Shop = { name: string; since: number; setup: Setup };
 export const labels = {
   issue: "Needs attention", pending: "Pending approval",
   waiting: "Awaiting activation", ready: "Ready",
 };
 type Status = keyof typeof labels;
-type Filter = Status | "all";
+type Filter = Status | "all" | "stalled";
 type Step = "repair" | "register" | "recover" | "continue" | "test" | "switch";
 type Summary = { status: Status; note: string; step?: Step; button?: string };
 
 // Each row is an independent run of the single-shop simulator. Display aliases
 // identify scenarios, never carrier accounts or shared number inventory.
 export function newBoard() {
-  function sample(name: string, provider: Setup["provider"], scenario: Setup["scenario"], end?: "signup" | "passed" | "failed"): Shop {
+  function sample(age: number, name: string, provider: Setup["provider"], scenario: Setup["scenario"], end?: "signup" | "passed" | "failed"): Shop {
     let setup = advance({ ...initial, provider, scenario }, { type: "signup" });
     if (end !== "signup") {
       setup = advance(advance(setup, { type: "repair" }), { type: "register" });
       if (end) setup = advance(advance(setup, { type: "continue" }), { type: end === "passed" ? "test" : "voicemail" });
     }
-    return { name, setup };
+    return { name, setup, since: -age };
   }
-  return { filter: "all" as Filter, shops: [
-    sample("Cedar Pipeworks", "twilio", "normal", "failed"),
-    sample("Portside Plumbing", "telnyx", "uncertain"),
-    sample("Birch Drain Service", "twilio", "normal", "signup"),
-    sample("Northline Plumbing", "telnyx", "pending"),
-    sample("Parkside Mechanical", "twilio", "normal"),
-    sample("Blue Spruce Plumbing", "telnyx", "normal", "passed"),
+  return { hour: 0, filter: "all" as Filter, shops: [
+    sample(5, "Cedar Pipeworks", "twilio", "normal", "failed"),
+    sample(2, "Portside Plumbing", "telnyx", "uncertain"),
+    sample(1, "Birch Drain Service", "twilio", "normal", "signup"),
+    sample(23, "Northline Plumbing", "telnyx", "pending"),
+    sample(26, "Parkside Mechanical", "twilio", "normal"),
+    sample(48, "Blue Spruce Plumbing", "telnyx", "normal", "passed"),
   ] };
 }
 
@@ -52,16 +52,39 @@ export function describe(s: Setup): Summary {
 }
 
 type Board = ReturnType<typeof newBoard>;
-type Event = { type: "filter"; value: Filter } | { type: "reset" } |
+// Elapsed hours on the preview clock. These are sample thresholds only.
+export function inspectShop(board: Board, shop: Shop) {
+  const summary = describe(shop.setup);
+  const hours = Math.max(0, board.hour - shop.since);
+  const limit = summary.status === "issue" ? 4 : 24;
+  const stalled = summary.status !== "ready" && hours >= limit;
+  const priority = summary.status === "ready" ? 4 :
+    (stalled ? 0 : 2) + (summary.status === "issue" ? 0 : 1);
+  return { shop, ...summary, hours, stalled, priority };
+}
+
+type Row = ReturnType<typeof inspectShop>;
+export function includesRow(filter: Filter, row: Row) {
+  return filter === "all" || filter === row.status || (filter === "stalled" && row.stalled);
+}
+
+export function rankedRows(board: Board) {
+  return board.shops.map(shop => inspectShop(board, shop))
+    .sort((a,b) => a.priority - b.priority || b.hours - a.hours);
+}
+
+type Event = { type: "hour" } | { type: "filter"; value: Filter } | { type: "reset" } |
   { type: "next"; shop: Shop };
 
 export function updateBoard(board: Board, event: Event): Board {
+  if (event.type === "hour") return { ...board, hour: board.hour + 1 };
   if (event.type === "reset") return newBoard();
   if (event.type === "filter") return { ...board, filter: event.value };
   // Only advance the exact snapshot displayed, even after double taps or reset.
   if (!board.shops.includes(event.shop)) return board;
-  const { status, step } = describe(event.shop.setup);
-  if (!step || (board.filter !== "all" && board.filter !== status)) return board;
-  const setup = advance(event.shop.setup, { type: step });
-  return { ...board, shops: board.shops.map(shop => shop === event.shop ? { ...shop, setup } : shop) };
+  const row = inspectShop(board, event.shop);
+  if (!row.step || !includesRow(board.filter, row)) return board;
+  const setup = advance(event.shop.setup, { type: row.step });
+  if (setup === event.shop.setup) return board;
+  return { ...board, shops: board.shops.map(shop => shop === event.shop ? { ...shop, setup, since: board.hour } : shop) };
 }
