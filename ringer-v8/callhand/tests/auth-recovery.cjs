@@ -87,8 +87,17 @@ test("call review survives unavailable clients, incomplete rows and invalid shop
   assert.match(await view("UTC"),/monitoring unavailable/);
   rows=[{id:" "}];
   assert.match(await view("UTC"),/monitoring unavailable/);
-  rows=[{id:"one",reason:"possible_missed",first_seen:"bad"},
-    {id:"two",reason:"unknown",first_seen:"2027-01-01T16:00:00Z"}];
+  for(const bad of [
+    [{id:"other",company_id:"foreign",caller:"private"}],
+    [{id:"one",company_id:"fixture"},{id:"one",company_id:"fixture"}]
+  ]){
+    rows=bad;
+    const warning=await view("UTC");
+    assert.match(warning,/monitoring unavailable/);
+    assert.doesNotMatch(warning,/private|Mark reviewed/);
+  }
+  rows=[{id:"one",company_id:"fixture",reason:"possible_missed",first_seen:"bad"},
+    {id:"two",company_id:"fixture",reason:"unknown",first_seen:"2027-01-01T16:00:00Z"}];
   const html=await view("invalid/zone");
   assert.match(html,/Time unavailable/);
   assert.match(html,/2027-01-01 16:00 UTC/);

@@ -10,7 +10,7 @@ function load(path, scope, name) {
 }
 
 function reports({watchError = false, linked = false, routing, link, unavailable} = {}) {
-  const row = {}, followups = [], usage = [];
+  const row = {}, watch = {}, followups = [], usage = [];
   const shop = {id:"fixture", owner_phone:"(416) 555-0123", oncall_phone:"4165550124"};
   const db = { from(table) {
     const filters = {};
@@ -22,10 +22,10 @@ function reports({watchError = false, linked = false, routing, link, unavailable
         if(table === "companies") return routing ?? {data:shop};
         assert.equal(table,"calls");
         assert.deepEqual(filters,{company_id:shop.id,vapi_call_id:"call"});
-        return link ?? {data:{job_id:linked ? "linked" : null}};
+        return link ?? {data:{...row,job_id:linked ? "linked" : null}};
       },
       upsert(values){
-        if(table === "call_watch") return {error:watchError};
+        if(table === "call_watch"){Object.assign(watch,values);return {error:watchError};}
         assert.equal(table,"calls");
         Object.assign(row,values);
         return {};
@@ -47,7 +47,7 @@ function reports({watchError = false, linked = false, routing, link, unavailable
       call:{id:"call",customer:{number}}, ...fields};
     return post({headers:{get:()=>"fixture"},json:async()=>({message})});
   }
-  return {report,row,followups,usage};
+  return {report,row,watch,followups,usage};
 }
 const short = {endedReason:"customer-ended-call",durationSeconds:12};
 const caller = "+14165550125";
@@ -203,4 +203,52 @@ test("overdue poll outage escalates independently even when one synthetic email 
   assert.deepEqual(f.claims,[25,2]);
   assert.deepEqual(f.emails.sort(),["job0","job1"]);
   assert.deepEqual(f.polls,[["","","sid0"],["","","sid1"],["","","sid2"]]);
+});
+
+test("an anonymous retry preserves the caller on the report and review record",async()=>{
+  const f=reports();
+  await f.report(short,caller);
+  for(const value of ["anonymous","private"," ","unavailable"])
+    assert.equal(await f.report(short,value),200);
+  assert.equal(f.row.from_number,caller);
+  assert.equal(f.watch.caller,caller);
+  assert.deepEqual(f.followups,[["missed_call",caller]]);
+});
+
+test("conflicting callback sources cannot trigger follow-up but equivalent formats agree",async()=>{
+  const f=reports();
+  await f.report({...short,customer:{number:"+14165550198"}},caller);
+  assert.equal(f.row.from_number,undefined);
+  assert.equal(f.watch.caller,undefined);
+  assert.equal(f.watch.finished,true);
+  assert.deepEqual(f.followups,[]);
+  await f.report({...short,customer:{number:"(416) 555-0125"}},caller);
+  assert.deepEqual(f.followups,[["missed_call",caller]]);
+});
+
+test("padded call IDs cannot split one conversation into duplicate review records",async()=>{
+  const f=reports();
+  assert.equal(await f.report({...short,call:{id:" call ",customer:{number:caller}}}),400);
+  assert.deepEqual([f.row,f.watch,f.followups,f.usage],[{},{},[],[]]);
+});
+
+test("follow-up uses the same 90-second boundary as the stored report",async()=>{
+  for(const [seconds,expected] of [[89.49,1],[89.5,0],[89.99,0],[90,0]]){
+    const f=reports();
+    await f.report({...short,durationSeconds:seconds},caller);
+    assert.equal(f.row.duration_seconds,Math.round(seconds));
+    assert.equal(f.followups.length,expected);
+  }
+});
+
+test("only an unchanged saved report for this shop, caller and call permits follow-up",async()=>{
+  const saved={company_id:"fixture",vapi_call_id:"call",job_id:null,from_number:caller,
+    duration_seconds:12,ended_reason:short.endedReason};
+  for(const change of [{company_id:"other"},{vapi_call_id:"other"},{from_number:"+14165550198"},
+      {duration_seconds:150},{ended_reason:"assistant-ended-call"},{job_id:"booked"}]){
+    const f=reports({link:{data:{...saved,...change}}});
+    assert.equal(await f.report(short,caller),200);
+    assert.deepEqual(f.followups,[]);
+    assert.equal(f.watch.finished,true);
+  }
 });

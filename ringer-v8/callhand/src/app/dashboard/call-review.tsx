@@ -15,11 +15,12 @@ export async function CallReview({ company, timezone, compact = false }: {
   const result = await Promise.resolve().then(async () => {
     const db = await supabaseServer();
     return db.from("call_review")
-    .select("id,first_seen,caller,reason", { count: "exact" }).eq("company_id", company)
-    .order("first_seen", { ascending: true }).limit(compact ? 1 : 20);
+    .select("id,company_id,first_seen,caller,reason", { count: "exact" }).eq("company_id", company)
+    .order("first_seen", { ascending: true }).order("id", { ascending: true }).limit(compact ? 1 : 20);
   }).catch(() => null);
   if (!result || result.error || !Array.isArray(result.data) || result.count == null || !Number.isSafeInteger(result.count) || result.count < 0 ||
-      result.data.some(row => typeof row?.id !== "string" || !row.id.trim()) ||
+      result.data.some(row => typeof row?.id !== "string" || !row.id.trim() || row.company_id !== company) ||
+      new Set(result.data.map(row => row.id)).size !== result.data.length ||
       result.data.length !== Math.min(result.count, compact ? 1 : 20)) return <div role="alert" className="alert-box err">Call monitoring unavailable. Check your call logs directly.</div>;
   const { data, count } = result;
   if (!data.length) return null;

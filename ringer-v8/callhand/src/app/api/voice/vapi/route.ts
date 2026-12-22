@@ -57,11 +57,20 @@ function parseArgs(a: unknown): Record<string, string> {
   return (a ?? {}) as Record<string, string>;
 }
 
+// Sparse reports can omit the caller. A withheld or conflicting identity must
+// never replace a known number or authorize an automatic follow-up.
+function reportCaller(msg: VapiMessage) {
+  const values = [msg.call?.customer?.number, msg.customer?.number]
+    .filter(value => value != null && value !== "");
+  const numbers = values.map(value => phoneKey(value));
+  return numbers[0] && numbers.every(number => number === numbers[0]) ? numbers[0] : "";
+}
+
 // Only set positive flags so delayed webhooks cannot undo an earlier observation.
 async function observe(company: CompanyRow, msg: VapiMessage, phase: "start" | "attempt" | "finish") {
   const ref = msg.call?.id;
-  if (typeof ref !== "string" || !ref.trim()) return false;
-  const caller = phoneKey(msg.call?.customer?.number ?? msg.customer?.number);
+  if (typeof ref !== "string" || !ref.trim() || ref !== ref.trim()) return false;
+  const caller = reportCaller(msg);
   try {
     const { error } = await supabaseAdmin().from("call_watch").upsert({
       company_id: company.id, call_ref: ref, ...(caller ? {caller} : {}),
@@ -150,7 +159,7 @@ export async function POST(req: Request) {
     }
 
     case "end-of-call-report": {
-      if (typeof msg.call?.id !== "string" || !msg.call.id.trim()) return NextResponse.json({error:"missing call id"},{status:400});
+      if (typeof msg.call?.id !== "string" || !msg.call.id.trim() || msg.call.id !== msg.call.id.trim()) return NextResponse.json({error:"missing call id"},{status:400});
       const firstText = (...values: unknown[]) => values.find(
         (v): v is string => typeof v === "string" && v.trim().length > 0);
       const transcript = firstText(msg.artifact?.transcript, msg.transcript);
@@ -160,7 +169,7 @@ export async function POST(req: Request) {
         Number.isFinite(msg.durationSeconds) && msg.durationSeconds >= 0
         ? msg.durationSeconds : null;
       const reason = typeof msg.endedReason === "string" ? msg.endedReason.trim() : "";
-      const from = msg.call?.customer?.number ?? msg.customer?.number;
+      const caller = reportCaller(msg);
       const { error: callError } = await supabaseAdmin()
         .from("calls")
         .upsert(
@@ -168,7 +177,7 @@ export async function POST(req: Request) {
             company_id: company.id,
             vapi_call_id: msg.call?.id ?? null,
             // Sparse retries must not clear the fields used by call_review.
-            ...(typeof from === "string" && from.trim() ? { from_number: from } : {}),
+            ...(caller ? { from_number: caller } : {}),
             ...(summary ? { summary } : {}),
             ...(transcript ? { transcript } : {}),
             ...(recording ? { recording_url: recording } : {}),
@@ -182,18 +191,19 @@ export async function POST(req: Request) {
         return NextResponse.json({error:"report unavailable"},{status:503});
       }
       // Missed-call text-back: the caller hung up before we got their details.
-      const caller = phoneKey(from);
       const ownPhones = [company.owner_phone, company.oncall_phone].map(phoneKey);
       if (!company.is_demo && caller && !ownPhones.includes(caller) &&
-          reason === "customer-ended-call" && duration !== null && duration < 90) {
+          reason === "customer-ended-call" && duration !== null && Math.round(duration) < 90) {
         try {
           const { data: row, error: lookupError } = await supabaseAdmin()
             .from("calls")
-            .select("job_id")
+            .select("company_id,vapi_call_id,from_number,job_id,duration_seconds,ended_reason")
             .eq("company_id", company.id)
             .eq("vapi_call_id", msg.call.id)
             .maybeSingle();
-          if (!lookupError && row?.job_id === null) {
+          if (!lookupError && row?.job_id === null && row.company_id === company.id &&
+              row.vapi_call_id === msg.call.id && phoneKey(row.from_number) === caller &&
+              row.ended_reason === reason && row.duration_seconds === Math.round(duration)) {
             await sendCustomerText(company, "missed_call", null, caller);
           } else if (lookupError || !row?.job_id) {
             console.error("Missed-call link unavailable", company.id);
