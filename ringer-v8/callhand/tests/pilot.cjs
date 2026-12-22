@@ -44,7 +44,8 @@ test("onboarding normalizes numbers and reuses a submitted setup request",async(
  from(table){assert.equal(table,"companies");let saved;
    return {select(fields){assert.match(fields,/slug, name, trade_pack/);return this},
      eq(key,slug){assert.equal(key,"slug");saved=rows.get(slug);return this},
-     maybeSingle(){return {data:saved?{id:"a",slug:saved.p_slug,name:saved.p_name,trade_pack:saved.p_trade_pack}:null}}}}};
+     maybeSingle(){return {data:saved?{id:"a",slug:saved.p_slug,name:saved.p_name,trade_pack:saved.p_trade_pack,
+       owner_phone:saved.p_owner_phone,terms_version:saved.p_terms_version}:null}}}}};
  const create=Function("listTradePacks","phoneKey","redirect","supabaseServer","TERMS_VERSION",
  stripTypeScriptTypes(source).replace(/^import .*$/gm,"")+"\nreturn createCompany")(
  ()=>[{id:"plumbing"}],phoneKey,url=>{throw Error(url)},async()=>db,"test");
@@ -52,5 +53,7 @@ test("onboarding normalizes numbers and reuses a submitted setup request",async(
  for(const [k,v] of Object.entries({name:"Shop",request:"a".repeat(32),phone:"416 555 0123",terms:"on"}))form.set(k,v);
  for(let i=0;i<2;i++)await assert.rejects(create(form),/welcome=1/);
  assert.equal(rows.size,1);assert.equal([...rows.values()][0].p_owner_phone,"+14165550123");
+ form.set("phone","416 555 0124");await assert.rejects(create(form),/setup-unconfirmed/);
+ assert.equal(rows.size,1);
  form.set("phone","123");await assert.rejects(create(form),/10-digit/);
 });

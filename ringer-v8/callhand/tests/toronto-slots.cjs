@@ -16,7 +16,11 @@ function search(date, hours, data = [], options = {}) {
     from(table) { assert.equal(table, "jobs"); return this; },
     select(fields, opts) { assert.equal(opts.count, "exact"); return this; },
     eq(key, value) { assert.equal(key, "company_id"); assert.equal(value, "shop"); return this; },
-    in() { return this; }, gte() { return this; }, lte() { return { data, count: data?.length ?? null, error: null }; }
+    in() { return this; }, gte() { return this; }, lte(key, until) {
+      assert.equal(key, "scheduled_start");
+      const rows = data?.filter(row => Date.parse(row.scheduled_start) <= Date.parse(until)) ?? null;
+      return { data: rows, count: rows?.length ?? null, error: null };
+    }
   };
   const scope = { shopCalendar, addDays, addMinutes, fromZonedTime, formatInTimeZone, supabaseAdmin: () => query };
   const find = Function(...Object.keys(scope), schedule + "\nreturn findOpenSlots")(...Object.values(scope));
@@ -53,4 +57,11 @@ test("missing and invalid booking calendars cannot advertise a free slot", async
   for (const end of [null, "bad", "2026-11-08T14:00:00Z", "2026-11-08T13:00:00Z"]) {
     await assert.rejects(run([{ id:"one", scheduled_start:"2026-11-08T14:00:00Z", scheduled_end:end }]), /Invalid busy interval/);
   }
+});
+
+test("a midnight search covers late bookings on Toronto's 25-hour Sunday", async () => {
+  const busy = [{id:"late",scheduled_start:"2026-11-02T04:15:00Z",scheduled_end:"2026-11-02T04:45:00Z"}];
+  const hours=["22:30","23:59"];
+  assert.deepEqual(times(await search("2026-11-01",hours)),["22:30","23:00"]);
+  assert.deepEqual(times(await search("2026-11-01",hours,busy)),["22:30"]);
 });

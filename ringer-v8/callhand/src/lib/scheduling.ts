@@ -1,5 +1,5 @@
 import { shopCalendar } from "@/lib/voice/calendar";
-import { addDays, addMinutes } from "date-fns";
+import { addMinutes } from "date-fns";
 import { fromZonedTime, formatInTimeZone } from "date-fns-tz";
 import { supabaseAdmin } from "@/lib/supabase/admin";
 
@@ -39,7 +39,10 @@ export async function findOpenSlots(
   const tz = company.timezone;
 
   const calendar = shopCalendar(tz, now);
-  const horizon = addDays(now, days + 1);
+  // A shop day can last 25 hours. Use the final local date, independent
+  // of the server's time zone and the time the search started.
+  const lastDay = calendar.days[Math.min(days, calendar.days.length - 1)];
+  const horizon = fromZonedTime(lastDay.key + "T23:59:59.999", tz);
   const { data: jobs, count, error } = await supabaseAdmin()
     .from("jobs")
     .select("id, scheduled_start, scheduled_end", { count: "exact" })
