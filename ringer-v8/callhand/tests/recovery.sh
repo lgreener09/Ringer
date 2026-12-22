@@ -78,7 +78,7 @@ verify_restored_database() {
   local database=$1 suite
   psql -X -d "$database" -v ON_ERROR_STOP=1 <<'SQL'
 begin;
-do $
+do $ownership$
 declare shop uuid;
 begin
   select id into strict shop from public.companies where slug='recovery-fixture';
@@ -91,7 +91,7 @@ begin
   if public.is_member(shop) is not false or exists (
     select from public.companies where id=shop
   ) then raise exception 'Unrelated identity gained recovered shop access'; end if;
-end $;
+end $ownership$;
 rollback;
 SQL
   echo "Recovered owner and unrelated identity checks passed on $database."
