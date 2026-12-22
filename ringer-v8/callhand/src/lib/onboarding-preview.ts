@@ -1,0 +1,67 @@
+import { advance, demoActive, initial } from "./phone-rehearsal";
+
+type Setup = typeof initial;
+type Shop = { name: string; setup: Setup };
+export const labels = {
+  issue: "Needs attention", pending: "Pending approval",
+  waiting: "Awaiting activation", ready: "Ready",
+};
+type Status = keyof typeof labels;
+type Filter = Status | "all";
+type Step = "repair" | "register" | "recover" | "continue" | "test" | "switch";
+type Summary = { status: Status; note: string; step?: Step; button?: string };
+
+// Each row is an independent run of the single-shop simulator. Display aliases
+// identify scenarios, never carrier accounts or shared number inventory.
+export function newBoard() {
+  function sample(name: string, provider: Setup["provider"], scenario: Setup["scenario"], end?: "signup" | "passed" | "failed"): Shop {
+    let setup = advance({ ...initial, provider, scenario }, { type: "signup" });
+    if (end !== "signup") {
+      setup = advance(advance(setup, { type: "repair" }), { type: "register" });
+      if (end) setup = advance(advance(setup, { type: "continue" }), { type: end === "passed" ? "test" : "voicemail" });
+    }
+    return { name, setup };
+  }
+  return { filter: "all" as Filter, shops: [
+    sample("Cedar Pipeworks", "twilio", "normal", "failed"),
+    sample("Portside Plumbing", "telnyx", "uncertain"),
+    sample("Birch Drain Service", "twilio", "normal", "signup"),
+    sample("Northline Plumbing", "telnyx", "pending"),
+    sample("Parkside Mechanical", "twilio", "normal"),
+    sample("Blue Spruce Plumbing", "telnyx", "normal", "passed"),
+  ] };
+}
+
+export function describe(s: Setup): Summary {
+  if (demoActive(s)) return { status: "ready", note: "Demo pickup verified. Live service is off." };
+  switch (s.phase) {
+    case "signup": return s.profile?.phone
+      ? { status: "waiting", note: "Sample details complete.", step: "register", button: "Run demo setup" }
+      : { status: "issue", note: "Business phone missing.", step: "repair", button: "Add sample contact" };
+    case "uncertain": case "reconcile":
+      return { status: "issue", note: "Order reply missing. Keep the original request.", step: "recover", button: "Check demo order" };
+    case "pending": return { status: "pending", note: "Waiting for carrier approval.", step: "recover", button: "Simulate approval" };
+    case "offline": return { status: "issue", note: "Assistant disconnected.", step: "recover", button: "Retry demo setup" };
+    case "alternate": return { status: "issue", note: "No local inventory.", step: "switch", button: "Use demo alternative" };
+    case "blocked": return { status: "issue", note: "No eligible provider. Wait for approval." };
+    case "failed": return { status: "issue", note: "Test reached voicemail.", step: "continue", button: "Retry demo test" };
+    case "guide": return { status: "waiting", note: "Demo line assigned. Check the route.", step: "continue", button: "Test demo route" };
+    case "test": return { status: "waiting", note: "Verify the receptionist greeting.", step: "test", button: "Simulate pickup" };
+    default: return { status: "issue", note: "Setup evidence incomplete. Review before activation." };
+  }
+}
+
+type Board = ReturnType<typeof newBoard>;
+type Event = { type: "filter"; value: Filter } | { type: "reset" } |
+  { type: "next"; shop: Shop };
+
+export function updateBoard(board: Board, event: Event): Board {
+  if (event.type === "reset") return newBoard();
+  if (event.type === "filter") return { ...board, filter: event.value };
+  // Only advance the exact snapshot displayed, even after double taps or reset.
+  if (!board.shops.includes(event.shop)) return board;
+  const { status, step } = describe(event.shop.setup);
+  if (!step || (board.filter !== "all" && board.filter !== status)) return board;
+  const setup = advance(event.shop.setup, { type: step });
+  return { ...board, shops: board.shops.map(shop => shop === event.shop ? { ...shop, setup } : shop) };
+}

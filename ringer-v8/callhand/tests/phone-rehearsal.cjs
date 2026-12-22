@@ -132,12 +132,12 @@ test("phone preview fits six widths through setup, recovery and completion",{ski
   states.push(fallback,step(fallback,"switch"),step(step(initial,"scenario","blocked"),"start"));
   const signup=step(initial,"signup"), repaired=step(signup,"repair");
   states.push(signup,repaired,step(step(step(repaired,"register"),"continue"),"test"));
-  const views=states.map(s=>screen(s).html).join("");
+  const views=states.map(s=>screen(s).html).join("")+boardHtml(queue.newBoard());
   const srcdoc=("<!doctype html><style>"+fs.readFileSync("src/app/globals.css","utf8")+"</style><main class='content'>"+views+"</main>").replaceAll("&","&amp;").replaceAll('"',"&quot;");
   const widths=[320,375,390,430,768,1280];
   const file=path.join(dir,"index.html");
   fs.writeFileSync(file,'<!doctype html>'+widths.map(w=>'<iframe width="'+w+'" height="1100" srcdoc="'+srcdoc+'"></iframe>').join("")+
-    '<script>window.onload=()=>{document.body.dataset.results=[...document.querySelectorAll("iframe")].map(f=>{const d=f.contentDocument;if(d.querySelectorAll("progress").length!=='+states.length+')return "missing";if([...d.querySelectorAll("button,select")].some(e=>e.getBoundingClientRect().height<44))return "target";return [d.documentElement,...d.querySelectorAll(".card,button")].some(e=>e.scrollWidth>e.clientWidth)?f.width:"ok"}).join(",")}</script>');
+    '<script>window.onload=()=>{document.body.dataset.results=[...document.querySelectorAll("iframe")].map(f=>{const d=f.contentDocument;if(d.querySelectorAll("progress").length!=='+states.length+')return "missing";if(d.querySelectorAll("article.card").length<6)return "dashboard";if([...d.querySelectorAll("button,select")].some(e=>e.getBoundingClientRect().height<44))return "target";return [d.documentElement,...d.querySelectorAll(".card,button")].some(e=>e.scrollWidth>e.clientWidth)?f.width:"ok"}).join(",")}</script>');
   const html=execFileSync(chrome,["--headless","--disable-gpu","--disable-background-networking","--user-data-dir="+path.join(dir,"profile"),"--dump-dom",pathToFileURL(file).href],{encoding:"utf8",timeout:30000,maxBuffer:4000000,stdio:["ignore","pipe","pipe"]});
   assert.equal(html.match(/data-results="([^"]+)"/)?.[1],widths.map(()=>"ok").join(","));
 });
@@ -264,4 +264,67 @@ test("signup handles blocked inventory and explicit fallback without losing the 
   assert.equal(setup.provider,"telnyx");
   assert.equal(setup.profile,offered.profile);
   assert.equal(model.demoActive(step(step(setup,"continue"),"test")),true);
+});
+
+const queue=moduleFrom("lib/onboarding-preview.ts",{"./phone-rehearsal":model});
+function boardHtml(state){
+  const Page=moduleFrom("app/dashboard/settings/phone-preview/onboarding/page.tsx",{
+    "react/jsx-runtime":require("react/jsx-runtime"),
+    react:{useReducer:()=>[state,()=>{}]},
+    "@/lib/phone-rehearsal":model,
+    "@/lib/onboarding-preview":queue
+  }).default;
+  return renderToStaticMarkup(Page());
+}
+const nextShop=(board,shop)=>queue.updateBoard(board,{type:"next",shop});
+const filterBoard=(board,value)=>queue.updateBoard(board,{type:"filter",value});
+
+test("onboarding overview counts each example once and filters without exposing other rows",()=>{
+  const b=queue.newBoard();
+  const html=boardHtml(b);
+  assert.doesNotMatch(html,/tel:|sms:|<form|\+1416/);
+  for(const [status,count] of Object.entries({issue:3,pending:1,waiting:1,ready:1})){
+    const view=boardHtml(filterBoard(b,status));
+    assert.ok(html.includes(queue.labels[status]+" · "+count));
+    assert.equal((view.match(/<article/g)||[]).length,count);
+    for(const shop of b.shops) assert.equal(view.includes(shop.name),queue.describe(shop.setup).status===status);
+  }
+});
+test("double tap, hidden row and pre-reset actions cannot skip onboarding steps",()=>{
+  const b=queue.newBoard(), shop=b.shops.find(x=>x.setup.phase==="uncertain");
+  const pending=nextShop(b,shop);
+  assert.equal(nextShop(pending,shop),pending);
+  const hidden=filterBoard(b,"ready");
+  assert.equal(nextShop(hidden,shop),hidden);
+  const reset=queue.updateBoard(pending,{type:"reset"});
+  assert.equal(nextShop(reset,shop),reset);
+  for(const row of b.shops) {
+    const updated=pending.shops.find(x=>x.name===row.name);
+    if(row!==shop) assert.equal(updated,row);
+    else assert.equal(updated.setup.phase,"pending");
+  }
+});
+test("approval clears the filtered queue but pickup is still required",()=>{
+  let b=filterBoard(queue.newBoard(),"pending");
+  const shop=b.shops.find(x=>x.setup.phase==="pending");
+  b=nextShop(b,shop);
+  assert.match(boardHtml(b),/No businesses in this view/);
+  const updated=b.shops.find(x=>x.name===shop.name);
+  assert.equal(queue.describe(updated.setup).status,"waiting");
+  assert.equal(nextShop(b,updated),b);
+});
+test("all six simulations require verified pickup, including voicemail recovery",()=>{
+  let b=queue.newBoard();
+  for(let i=0;i<b.shops.length;i++){
+    for(let attempts=0;attempts<6;attempts++){
+      const row=b.shops[i];
+      if(queue.describe(row.setup).status==="ready")break;
+      b=nextShop(b,row);
+    }
+    const row=b.shops[i];
+    assert.equal(model.demoActive(row.setup),true);
+    assert.equal(nextShop(b,row),b);
+    assert.equal(queue.describe({...row.setup,receipt:undefined}).status,"issue");
+  }
+  assert.match(boardHtml(b),/Ready · 6/);
 });

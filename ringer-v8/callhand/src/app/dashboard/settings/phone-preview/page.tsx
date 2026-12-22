@@ -100,6 +100,11 @@ export default function PhonePreview() {
         </>}
       </section>
       <section className="card stack">
+        <h2>Business onboarding</h2>
+        <p>Review six demo businesses and practise resolving setup issues.</p>
+        <a className="btn secondary" style={touch} href="/dashboard/settings/phone-preview/onboarding">Open onboarding dashboard</a>
+      </section>
+      <section className="card stack">
         <h2>Try two demo lines</h2>
         <p>Open a separate simulation to test provider outages, pause lines and compare sample costs.</p>
         <a className="btn secondary" style={touch} href="/dashboard/settings/phone-preview/operations">Open line controls</a>
