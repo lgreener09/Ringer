@@ -107,6 +107,20 @@ echo 'Synthetic restore, call isolation and emergency outbox checks passed.'
 # Test the exact public-schema export with a short-lived local age key.
 export BACKUP_DIR="$tmp/app-backups"
 mkdir "$BACKUP_DIR"
+# A local readiness check works without any database and leaves no archive.
+PGDATABASE=missing_fixture bash ops/backup.sh --check-only >"$tmp/check"
+grep -q 'No database connection attempted' "$tmp/check"
+if BACKUP_RECIPIENT=age1invalid bash ops/backup.sh --check-only >/dev/null 2>&1; then exit 1; fi
+if bash ops/backup.sh --check-onyl >/dev/null 2>&1; then exit 1; fi
+mkdir -m 0755 "$tmp/shared"
+ln -s "$BACKUP_DIR" "$tmp/linked"
+for dir in "$tmp/shared" "$tmp/linked"; do
+  if BACKUP_DIR="$dir" bash ops/backup.sh >"$tmp/out" 2>"$tmp/err"; then exit 1; fi
+  grep -q 'Require a private' "$tmp/err"
+  test -z "$(ls -A "$dir")"
+done
+test -z "$(ls -A "$BACKUP_DIR")"
+echo 'Local preflight rejected unsafe directories, invalid recipient and unknown option.'
 # These cases must fail before opening any connection.
 for setting in "PGHOST=$tmp,other.invalid" "PGHOSTADDR=192.0.2.1" "PGSERVICE=other" "PGDATABASE=dbname=fixture"; do
   if env "$setting" bash ops/backup.sh >"$tmp/out" 2>"$tmp/err"; then exit 1; fi
