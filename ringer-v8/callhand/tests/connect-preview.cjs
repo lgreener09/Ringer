@@ -126,12 +126,14 @@ test("connect operations fit six widths with active, failed and stale routes",{s
   const down=attempt(probe(active,"telnyx",false),1,"blocked");
   const held=operate(down,{type:"verify",number:down.lines[1].number,scenario:"delay"});
   const states=[screen(screen(active).click("Simulate dropped call")).click("Mark reviewed"),held,probe(down,"telnyx",true),operate(toggle(down,0),{type:"advance"})];
+  const emergency=screen(active).click("Simulate emergency");
+  states.push(emergency,operate(screen(emergency).click("Acknowledge"),{type:"advance"}));
   const views=states.map(s=>screen(s).html).join("");
   const srcdoc=("<!doctype html><style>"+fs.readFileSync("src/app/globals.css","utf8")+"</style><main class='content'>"+views+"</main>").replaceAll("&","&amp;").replaceAll('"',"&quot;");
   const widths=[320,375,390,430,768,1280];
   const file=path.join(dir,"index.html");
   fs.writeFileSync(file,'<!doctype html>'+widths.map(w=>'<iframe width="'+w+'" height="1100" srcdoc="'+srcdoc+'"></iframe>').join("")+
-    '<script>window.onload=()=>{document.body.dataset.results=[...document.querySelectorAll("iframe")].map(f=>{const d=f.contentDocument;if(d.querySelectorAll("h1").length!==4)return "missing";if([...d.querySelectorAll("button,select")].some(e=>e.getBoundingClientRect().height<44))return "target";return [d.documentElement,...d.querySelectorAll(".card,button,.spread,.row")].some(e=>e.scrollWidth>e.clientWidth)?f.width:"ok"}).join(",")}</script>');
+    '<script>window.onload=()=>{document.body.dataset.results=[...document.querySelectorAll("iframe")].map(f=>{const d=f.contentDocument;if(d.querySelectorAll("h1").length!==6)return "missing";if([...d.querySelectorAll("button,select")].some(e=>e.getBoundingClientRect().height<44))return "target";return [d.documentElement,...d.querySelectorAll(".card,button,.spread,.row")].some(e=>e.scrollWidth>e.clientWidth)?f.width:"ok"}).join(",")}</script>');
   const html=execFileSync(chrome,["--headless","--disable-gpu","--disable-background-networking","--user-data-dir="+path.join(dir,"profile"),"--dump-dom",pathToFileURL(file).href],{encoding:"utf8",timeout:30000,maxBuffer:4000000,stdio:["ignore","pipe","pipe"]});
   assert.equal(html.match(/data-results="([^"]+)"/)?.[1],widths.map(()=>"ok").join(","));
 });
@@ -348,4 +350,75 @@ test("paused and unconfirmed assignments stay unbilled and ambiguous destination
   assert.equal(totals(s).usage,0);
   const bad={...s,lines:[...s.lines,s.lines[0]]};
   assert.equal(attempt(bad,0,"ambiguous"),bad);
+});
+
+const {handoff,overdue}=model;
+const urgentCall=(s,i,id)=>operate(s,{type:"attempt",emergency:true,event:{
+  id,seconds:30,provider:s.lines[i].provider,number:s.lines[i].number
+}});
+const act=(s,type,row=followUps(s)[0])=>operate(s,{type,row});
+
+test("flagging an older call moves it ahead of routine work without changing usage or age",()=>{
+  let s=attempt(toggle(newDesk(),0),0,"old");
+  s=attempt(s,0,"routine");
+  s=urgentCall(operate(s,{type:"minute"}),1,"urgent");
+  assert.deepEqual(followUps(s).map(r=>r.id),["urgent","old","routine"]);
+  const flagged=screen(s).click("Flag emergency");
+  assert.deepEqual(followUps(flagged).map(r=>r.id),["old","urgent","routine"]);
+  assert.equal(handoff(flagged).oldestUrgentMinutes,1);
+  assert.deepEqual(totals(flagged),totals(s));
+  assert.equal(act(flagged,"flag"),flagged);
+});
+
+test("emergency handling requires distinct acknowledgement and resolution snapshots",()=>{
+  const s=urgentCall(newDesk(),0,"e");
+  const [row]=followUps(s);
+  assert.equal(act(s,"resolve"),s);
+  assert.equal(review(s,row),s);
+  const ack=act(s,"acknowledge");
+  assert.equal(followUps(ack)[0].acknowledgedAt,0);
+  assert.equal(act(ack,"resolve",row),ack);
+  assert.equal(act(ack,"acknowledge"),ack);
+  assert.equal(review(ack,followUps(ack)[0]),ack);
+  const resolved=act(ack,"resolve");
+  assert.equal(handoff(resolved).urgent,0);
+  assert.equal(urgentCall(resolved,0,"e"),resolved);
+  assert.deepEqual(totals(resolved),totals(s));
+});
+
+test("overdue threshold uses original call time through acknowledgement, closure and reopening",()=>{
+  let s=screen(newDesk()).click("Simulate emergency");
+  for(let n=0;n<4;n++)s=operate(s,{type:"minute"});
+  assert.equal(overdue(s,followUps(s)[0]),false);
+  s=screen(s).click("Acknowledge");
+  s=operate(s,{type:"minute"});
+  assert.equal(handoff(s).overdue,1);
+  assert.equal(handoff(s).unacknowledged,0);
+  assert.match(screen(s).html,/Overdue emergency/);
+  s=screen(s).click("Resolve emergency");
+  assert.equal(handoff(s).overdue,0);
+  s=screen(s).click("Reopen");
+  assert.deepEqual(handoff(s),{routine:0,urgent:1,unacknowledged:1,overdue:1,oldestUrgentMinutes:5});
+  assert.equal(act(s,"resolve"),s);
+});
+
+test("shift handoff excludes foreign shops and keeps equal event IDs separate by provider",()=>{
+  const a=urgentCall(urgentCall(newDesk(),0,"same"),1,"same");
+  const other={...a,shop:"Other fixture"};
+  assert.equal(act(other,"acknowledge",followUps(a)[0]),other);
+  assert.equal(handoff(other).urgent,0);
+  const s=act(act(a,"acknowledge"),"resolve");
+  assert.equal(handoff(s).urgent,1);
+  assert.equal(followUps(s)[0].provider,"telnyx");
+  assert.equal(handoff(operate(s,{type:"reset"})).oldestUrgentMinutes,null);
+});
+
+test("emergency flagged during an outage survives recovery without usage or automatic outreach",()=>{
+  let s=urgentCall(probe(newDesk(),"twilio",false),0,"outage");
+  assert.equal(followUps(s)[0].outcome,"Provider unavailable");
+  s=probe(operate(probe(s,"twilio",true),{type:"minute"}),"twilio",true);
+  assert.equal(route(s,s.lines[0]),"Connected");
+  assert.equal(handoff(s).urgent,1);
+  assert.equal(totals(s).usage,0);
+  assert.doesNotMatch(screen(s).html,/tel:|sms:|mailto:|<form/);
 });

@@ -1,7 +1,7 @@
 "use client";
 
 import { useReducer } from "react";
-import { directory, followUps, health, history, newDesk, operate, route, sampleRates, totals } from "@/lib/connect-preview";
+import { directory, followUps, handoff, overdue, overdueMinutes, health, history, newDesk, operate, route, sampleRates, totals } from "@/lib/connect-preview";
 import { providers } from "@/lib/phone-rehearsal";
 
 const money = (cents: number) => "$" + (cents / 100).toFixed(2);
@@ -14,15 +14,29 @@ export default function Operations() {
   const cost = totals(desk);
   const open = followUps(desk);
   const reviewed = followUps(desk, true);
+  const shift = handoff(desk);
   function task(row: (typeof open)[number]) {
-    const label = row.reviewed ? "Reopen" : "Mark reviewed";
+    const label = row.reviewed ? "Reopen" : !row.emergency ? "Mark reviewed" :
+      row.acknowledgedAt === null ? "Acknowledge" : "Resolve emergency";
+    const context = " " + providers[row.provider] + " " + row.id;
+    function handleTask() {
+      if (row.reviewed || !row.emergency) send({type:"review",row,reviewed:!row.reviewed});
+      else send({ type: row.acknowledgedAt === null ? "acknowledge" : "resolve", row });
+    }
     return <div className="spread" key={row.provider + row.id} style={{ paddingBlock: 8, flexWrap: "wrap", gap: 8 }}>
       <div>
+        {row.emergency && <p className={row.reviewed ? "muted" : "alert-box err"}>
+          <strong>{overdue(desk,row) ? "Overdue emergency" : "Emergency"}</strong>
+          {" · "}{row.reviewed ? "Resolved" : row.acknowledgedAt === null ? "Needs acknowledgement" : "Acknowledged at minute " + row.acknowledgedAt}
+        </p>}
         <strong>{providers[row.provider]} · {row.outcome}</strong>
         <div className="muted">{row.id} · {desk.minute - row.minute} min ago</div>
       </div>
-      <button className="btn secondary" style={touch} aria-label={label + " " + providers[row.provider] + " " + row.id}
-        onClick={()=>send({type:"review",row,reviewed:!row.reviewed})}>{label}</button>
+      <div className="row">
+        {!row.reviewed && !row.emergency && <button className="btn secondary" style={touch}
+          aria-label={"Flag emergency" + context} onClick={()=>send({type:"flag",row})}>Flag emergency</button>}
+        <button className="btn secondary" style={touch} aria-label={label + context} onClick={handleTask}>{label}</button>
+      </div>
     </div>;
   }
   return (
@@ -32,6 +46,16 @@ export default function Operations() {
         <h1>RINGER Connect</h1>
         <p className="alert-box info">Simulation only · {desk.shop}. Both numbers are fictional. Nothing here contacts a carrier, places a call or changes your account.</p>
       </div>
+      <section className="card stack">
+        <h2>Shift handoff</h2>
+        <div role="status" className={shift.overdue ? "alert-box err" : "stack"}>
+          <strong>{shift.urgent} open emergencies · {shift.routine} other follow-ups</strong>
+          <p>{shift.unacknowledged} need acknowledgement · {shift.overdue} overdue</p>
+          {shift.oldestUrgentMinutes !== null && <p>Oldest open emergency · {shift.oldestUrgentMinutes} min</p>}
+        </div>
+        <p className="muted">Open emergencies are flagged immediately and marked overdue after {overdueMinutes} demo minutes. No alerts are sent.</p>
+        <a href="#follow-ups">Review follow-ups</a>
+      </section>
       <section className="card stack">
         <h2>Line health</h2>
         <p className="muted">Demo clock · {desk.minute} min. Checks expire after five minutes. Try an outage, then test each line. Calls stay on the number dialled.</p>
@@ -82,6 +106,9 @@ export default function Operations() {
                 {route(desk,line)==="Connected" && <button className="btn secondary" style={touch} onClick={()=>send({type:"attempt",interrupted:true,event:{
                   provider,number:line.number,seconds:30,id:"demo-"+desk.entries.length
                 }})}>Simulate dropped call</button>}
+                <button className="btn secondary" style={touch} onClick={()=>send({type:"attempt",emergency:true,event:{
+                  provider,number:line.number,seconds:30,id:"demo-"+desk.entries.length
+                }})}>Simulate emergency</button>
                 <button className="btn secondary" style={touch} onClick={()=>send({type:"toggle",number:line.number})}>{line.enabled?"Pause line":"Resume line"}</button>
               </div>
             </section>;
@@ -89,9 +116,9 @@ export default function Operations() {
         </div>
       </section>
       <section className="card stack">
-        <h2>Missed and interrupted calls</h2>
+        <h2 id="follow-ups">Call follow-ups</h2>
         <p role="status">{open.length} awaiting review · {reviewed.length} reviewed</p>
-        <p className="muted">Oldest first. Only simulated attempts that reach this preview appear here. Reviewing a call does not contact anyone.</p>
+        <p className="muted">Emergencies first, then other calls. Oldest first within each group. Only simulated attempts that reach this preview appear here. Acknowledging an emergency keeps it open until you resolve it.</p>
         {open.length ? open.map(task) : <p>No calls awaiting review.</p>}
         {reviewed.length > 0 && <details>
           <summary style={{ minHeight: 44, cursor: "pointer" }}>Reviewed calls ({reviewed.length})</summary>

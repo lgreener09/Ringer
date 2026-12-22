@@ -6,7 +6,7 @@ type Provider = keyof typeof providers;
 type Line = { number: string; provider: Provider; shop: string; assistant: string; enabled: boolean; assignment: Finding };
 type Probe = { minute: number; up: boolean };
 type Attempt = { id: string; number: string; provider: Provider; seconds: number };
-type Entry = Attempt & { shop: string; minute: number; outcome: string; reviewed: boolean; minutes: number; cents: number };
+type Entry = Attempt & { shop: string; minute: number; outcome: string; reviewed: boolean; emergency: boolean; acknowledgedAt: number | null; minutes: number; cents: number };
 export type Desk = {
   shop: string;
   minute: number;
@@ -67,7 +67,28 @@ export function history(s: Desk) {
 // History is newest first. Keep every outstanding attempt visible even after
 // it leaves Recent tests. No automatic retry or customer contact.
 export function followUps(s: Desk, reviewed = false) {
-  return history(s).filter(row => row.outcome !== "Connected" && row.reviewed === reviewed).reverse();
+  return history(s).filter(row => row.outcome !== "Connected" && row.reviewed === reviewed)
+    .reverse().sort((a,b) => Number(b.emergency) - Number(a.emergency));
+}
+
+// Illustrative elapsed time only. Acknowledgement never closes a task or
+// restarts its clock. No notifications or external escalation.
+export const overdueMinutes = 5;
+export function overdue(s: Desk, row: Entry) {
+  return row.shop === s.shop && row.emergency && !row.reviewed &&
+    s.minute - row.minute >= overdueMinutes;
+}
+
+export function handoff(s: Desk) {
+  const open = followUps(s);
+  const urgent = open.filter(row => row.emergency);
+  return {
+    routine: open.length - urgent.length,
+    urgent: urgent.length,
+    unacknowledged: urgent.filter(row => row.acknowledgedAt === null).length,
+    overdue: urgent.filter(row => overdue(s,row)).length,
+    oldestUrgentMinutes: urgent.length ? s.minute - urgent[0].minute : null,
+  };
 }
 
 export function totals(s: Desk) {
@@ -104,7 +125,8 @@ type Action =
   | {type: "probe"; provider: Provider; up: boolean}
   | {type: "advance" | "minute"}
   | {type: "toggle"; number: string}
-  | {type: "attempt"; event: Attempt; interrupted?: boolean}
+  | {type: "attempt"; event: Attempt; interrupted?: boolean; emergency?: boolean}
+  | {type: "flag" | "acknowledge" | "resolve"; row: Entry}
   | {type: "review"; row: Entry; reviewed: boolean}
   | {type: "reset"};
 
@@ -135,12 +157,30 @@ export function operate(s: Desk, a: Action): Desk {
       if (s.lines.filter(l => l.number === a.number).length !== 1) return s;
       return { ...s, lines: s.lines.map(l => l.shop === s.shop && l.number === a.number
         ? { ...l, enabled: !l.enabled } : l) };
+    case "flag":
+    case "acknowledge":
+    case "resolve":
     case "review": {
       // Use the displayed entry snapshot so stale clicks cannot change a new
       // attempt after reset, even if the demo reuses the same identifier.
-      if (!s.entries.includes(a.row) || a.row.shop !== s.shop || a.row.outcome === "Connected" ||
-          a.row.reviewed === a.reviewed || typeof a.reviewed !== "boolean") return s;
-      return { ...s, entries: s.entries.map(row => row === a.row ? { ...row, reviewed: a.reviewed } : row) };
+      const row = a.row;
+      if (!s.entries.includes(row) || row.shop !== s.shop || row.outcome === "Connected") return s;
+      let updated: Entry;
+      if (a.type === "flag") {
+        if (row.reviewed || row.emergency) return s;
+        updated = { ...row, emergency: true };
+      } else if (a.type === "acknowledge") {
+        if (row.reviewed || !row.emergency || row.acknowledgedAt !== null) return s;
+        updated = { ...row, acknowledgedAt: s.minute };
+      } else if (a.type === "resolve") {
+        if (row.reviewed || !row.emergency || row.acknowledgedAt === null) return s;
+        updated = { ...row, reviewed: true };
+      } else {
+        if (a.type !== "review" || typeof a.reviewed !== "boolean" || row.reviewed === a.reviewed ||
+            (row.emergency && a.reviewed)) return s;
+        updated = { ...row, reviewed: a.reviewed, acknowledgedAt: null };
+      }
+      return { ...s, entries: s.entries.map(item => item === row ? updated : item) };
     }
     case "attempt": {
       const e = a.event;
@@ -148,9 +188,11 @@ export function operate(s: Desk, a: Action): Desk {
           s.entries.some(row => row.shop === s.shop && row.provider === e.provider && row.id === e.id)) return s;
       const result = route(s,e);
       if (result === "Unverified route") return s;
-      const outcome = result === "Connected" && a.interrupted === true ? "Interrupted" : result;
+      const outcome = result !== "Connected" ? result : a.interrupted === true ? "Interrupted" :
+        a.emergency === true ? "Emergency follow-up" : result;
       const minutes = result === "Connected" ? Math.ceil(e.seconds / 60) : 0;
-      const entry = { ...e, shop: s.shop, minute: s.minute, outcome, reviewed: false, minutes, cents: minutes * sampleRates[e.provider].minute };
+      const entry: Entry = { id: e.id, seconds: e.seconds, provider: e.provider, number: e.number,
+        emergency: a.emergency === true, acknowledgedAt: null, shop: s.shop, minute: s.minute, outcome, reviewed: false, minutes, cents: minutes * sampleRates[e.provider].minute };
       return { ...s, entries: [entry, ...s.entries] };
     }
   }
