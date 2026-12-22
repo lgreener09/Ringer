@@ -345,3 +345,41 @@ test("settings preserve valid hours, honour unchecked days and require shop conf
     assert.deepEqual(failed.refreshes,[]);
   }
 });
+
+test("padded call identifiers cannot create a second scheduled appointment",async()=>{
+  const {jobs,book,date,attempts}=fixture();
+  const args={urgency:"routine",slot_start:date+"T12:00:00Z"};
+  assert.match(await book(args),/^Booked/);
+  assert.match(await book(args,"a"," one "),/Unable to verify/);
+  assert.equal(jobs.size,1);
+  assert.equal(attempts.length,2);
+});
+
+test("scheduled retries cannot confirm a broken interval or a stale status",async()=>{
+  const {jobs,book,date,attempts}=fixture();
+  const args={urgency:"routine",slot_start:date+"T12:00:00Z"};
+  assert.match(await book(args),/^Booked/);
+  const [job]=jobs.values(), end=job.scheduled_end;
+  for(const value of [null,"invalid",job.scheduled_start,date+"T11:00:00Z"]){
+    job.scheduled_end=value;
+    assert.match(await book(args),/No change/);
+  }
+  job.scheduled_end=end;
+  for(const status of ["new","dispatched","done","cancelled"]){
+    job.status=status;
+    assert.match(await book(args),/No change/);
+  }
+  assert.equal(jobs.size,1);
+  assert.equal(attempts.length,2);
+});
+
+test("voice slots require whole minutes and a valid calendar date even during replay",async()=>{
+  const {jobs,book,date}=fixture();
+  const at=slot_start=>book({urgency:"routine",slot_start});
+  for(const time of ["12:00:01Z","12:00:00.001Z"])assert.match(await at(date+"T"+time),/Invalid date/);
+  assert.equal(jobs.size,0);
+  assert.match(await at(date+"T12:00:00.000Z"),/^Booked/);
+  assert.match(await at(date+" 12:00:00Z"),/Invalid date/);
+  assert.match(await at(date+"T12:00Z"),/^Booked/);
+  assert.equal(jobs.size,1);
+});

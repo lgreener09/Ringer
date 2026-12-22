@@ -32,7 +32,7 @@ function fixture(config = {}) {
       insert(row){const result={id:"two",...row}; rows.push(result);data=[result];return this},
       update(row){patch=row;return this},
       single(){return {data:data[0]}},
-      maybeSingle(){if(data.length===1) Object.assign(data[0],patch);return {data:data[0]}},
+      maybeSingle(){if(patch && config.writeError)return {error:config.writeError};if(data.length===1) Object.assign(data[0],patch);return {data:data[0]}},
       then(resolve){resolve({data})}
     };
   }};
@@ -314,4 +314,45 @@ test("wrong readbacks and intervening turns never authorize cancellation",async(
   const messages=[{role:"tool",content:tool.result},{role:"assistant",content:bot.message.replaceAll('"',"")},
     {role:"user",content:user.message+"."}];
   assert.match(await call(commit,messages,shop,caller,"call",new Date(+now+60000)),/cancelled/);
+});
+
+test("a conflicting move cannot claim success or alter the original interval",async()=>{
+  const {call,job}=fixture({writeError:{code:"23P01"}});
+  const args={action:"move",slot}, before={...job};
+  const result=await call(args);
+  const turns=[{role:"tool",result},{role:"assistant",content:result.split('"')[1]},{role:"user",content:"yes"}];
+  assert.match(await call({...args,commit:true},turns),/just taken.*unchanged/);
+  assert.deepEqual(job,before);
+});
+
+test("same-day alternatives exclude the existing time and equivalent offsets",async()=>{
+  const {call}=fixture({slots:["2026-12-17T14:00:00-05:00","2026-12-17T20:00:00.000Z",
+    "2026-12-17T15:00:00-05:00","2026-12-17T21:00:00.000Z"]});
+  const answer=await call({action:"options",day:"same_day"});
+  assert.doesNotMatch(answer,/2 PM|15:00:00-05:00/);
+  assert.match(answer,/3 PM.*4 PM/);
+});
+
+test("both Toronto repeated-hour visits require shop verification before a spoken change",async()=>{
+  for(const offset of ["-04:00","-05:00"]){
+    const {call,job}=fixture({start:"2027-11-07T01:30:00"+offset,end:"2027-11-07T08:30:00Z"});
+    for(const action of ["lookup","cancel","move","options"])
+      assert.match(await call({action,slot}),/hour occurs twice/);
+    assert.equal(job.status,"scheduled");
+  }
+  const {call}=fixture({start:"2027-11-07T02:30:00-05:00",end:"2027-11-07T08:30:00Z"});
+  assert.match(await call(),/Verified appointment.*2:30 AM/);
+});
+
+test("partial and mixed receipts never authorize a cancellation or move",async()=>{
+  for(const action of ["cancel","move"]){
+    const {call,job}=fixture(), before={...job};
+    const result=await call({action,slot});
+    const turns=action==="cancel"?cancellationTurns(result):
+      [{role:"tool",result},{role:"bot",message:result.split('"')[1]},{role:"user",message:"yes"}];
+    for(const invalid of [result+"9","move-ref=extra "+result,result.replace("-ref=","-ref=0")]){
+      assert.match(await call({action,slot,commit:true},[{...turns[0],result:invalid},...turns.slice(1)]),/No change/);
+      assert.deepEqual(job,before);
+    }
+  }
 });

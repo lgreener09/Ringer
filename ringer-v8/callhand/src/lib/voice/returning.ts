@@ -76,11 +76,18 @@ function confirmationTurns(messages: Speech[]) {
   return {result,bot,user};
 }
 
+// Only the final, standalone receipt from the exact tool response counts.
+function hasReceipt(result: string, reference: string) {
+  const tokens = result.trim().split(/\s+/);
+  return tokens.at(-1) === reference &&
+    tokens.filter(token => /^(move|cancel)-ref=/.test(token)).length === 1;
+}
+
 function confirmedMove(messages: Speech[], question: string, receipts: string[]) {
   const turns = confirmationTurns(messages);
   if (!turns) return false;
   const {result,bot,user} = turns;
-  if (!receipts.some(r => result.includes("move-ref=" + r))) return false;
+  if (!receipts.some(r => hasReceipt(result, "move-ref=" + r))) return false;
   if (words(bot.message ?? bot.content) !== words(question)) return false;
   return /^(yes|yep|yeah)( please| that works| that's correct| go ahead)?[.!]*$/.test(
     normalizedName(user.message ?? user.content).replace(/,/g, "").replace(/’/g, "'"));
@@ -110,6 +117,11 @@ export async function manageVisit(company: CompanyRow, args: Args, caller: strin
   }
   const start = Date.parse(job.scheduled_start);
   const current = Number.isFinite(start) ? spokenDate(job.scheduled_start, company.timezone) : "";
+  // A legacy appointment in the repeated fall hour cannot be identified
+  // unambiguously by a spoken local date and time alone.
+  if (job.status === "scheduled" && start > +now && [-1, 1].some(h =>
+    spokenDate(new Date(start + h * 3600000).toISOString(), company.timezone) === current))
+    return "That local hour occurs twice. Contact the shop to verify the appointment. No change.";
   if (args.action === "lookup") {
     return job.status === "scheduled" && current && start > +now
       ? `Verified appointment: ${current}.`
@@ -122,7 +134,7 @@ export async function manageVisit(company: CompanyRow, args: Args, caller: strin
   const { days, monday } = shopCalendar(company.timezone, now);
   const slots = (firstDay: number, last: number, period?: string, direction?: string) =>
     findOpenSlots(company, duration, { now, excludeJobId: job.id, firstDay, days: last, period,
-      max: direction ? 3 : 3, onePerDay: !direction,
+      max: 4, onePerDay: !direction && firstDay !== last,
       ...(direction === "earlier" ? { before: job.scheduled_start } : {}),
       ...(direction === "later" ? { after: job.scheduled_start } : {}),
     });
@@ -145,8 +157,13 @@ export async function manageVisit(company: CompanyRow, args: Args, caller: strin
     if (first < 0) return "Ask for a day within the next two weeks.";
     const available = await slots(first, day === "next_week" ? monday + 6 : day ? first : 5, args.period,
       args.direction === "earlier" || args.direction === "later" ? args.direction : undefined);
-    const offers = available.filter(s => args.direction === "earlier" ? Date.parse(s.start) < start
-      : args.direction === "later" ? Date.parse(s.start) > start : true);
+    const seen = new Set([start]);
+    const offers = available.filter(slot => {
+      const time = Date.parse(slot.start);
+      if (!Number.isFinite(time) || time <= +now || seen.has(time)) return false;
+      seen.add(time);
+      return args.direction === "earlier" ? time < start : args.direction === "later" ? time > start : true;
+    }).slice(0, 3);
     // Offer availability first; only ask for move confirmation after the caller selects a slot.
     // This prevents a simple availability question from becoming an unsolicited move proposal.
     if (offers.length === 1) return `No change yet. One matching opening: ${spokenDate(offers[0].start, company.timezone)} = ${offers[0].start}. Ask whether the caller wants this time. If yes, call move with commit=false to prepare the exact confirmation question.`;
@@ -194,7 +211,7 @@ export async function manageVisit(company: CompanyRow, args: Args, caller: strin
     const turns = confirmationTurns(messages);
     const readback = (value: unknown) => words(value).replace(/["“”]/g, "");
     if (!turns || !challenges.some(({digits, reference, request}) =>
-      turns.result.includes(reference) && reply === "cancel" + digits &&
+      hasReceipt(turns.result, reference) && reply === "cancel" + digits &&
       readback(turns.bot.message ?? turns.bot.content) === readback(request)))
       return "No change. Ask for a fresh confirmation before trying again.";
   }
@@ -204,6 +221,8 @@ export async function manageVisit(company: CompanyRow, args: Args, caller: strin
     .eq("id", job.id).eq("customer_id", job.customer_id).eq("status", "scheduled")
     .eq("scheduled_start", job.scheduled_start).eq("scheduled_end", job.scheduled_end)
     .eq("urgency", job.urgency).eq("source", "call").select("id").maybeSingle();
+  if (target && changed.error?.code === "23P01")
+    return "That opening was just taken. Original booking unchanged. Check options again.";
   if (changed.error || changed.data?.id !== job.id) return "Could not confirm a change. Look up the visit again.";
   return target ? `Appointment moved to ${spokenDate(target, company.timezone, sameLocalDay(target))}.` : "Appointment cancelled.";
 }

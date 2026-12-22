@@ -285,7 +285,7 @@ async function runTool(company: CompanyRow, name: string, args: Record<string, s
     // Never turn an emergency intake into a scheduled visit, even with a model-supplied slot.
     if (args.urgency === "emergency" || !getPlan(company.plan).features.booking) args.slot_start = "";
     const callId = msg.call?.id;
-    if (typeof callId !== "string" || !callId.trim()) {
+    if (typeof callId !== "string" || !callId.trim() || callId !== callId.trim()) {
       return "Unable to verify the call. Do not confirm a booking. Contact the shop.";
     }
     // One intake per call, even if the model retries with a different tool ID.
@@ -295,7 +295,7 @@ async function runTool(company: CompanyRow, name: string, args: Record<string, s
       "a" + hash.slice(17, 20), hash.slice(20, 32)].join("-");
     const replay = async () => {
       const { data, error } = await supabaseAdmin().from("jobs")
-        .select("status, scheduled_start, urgency, job_type, address, customer:customers(name, phone)")
+        .select("status, scheduled_start, scheduled_end, urgency, job_type, address, customer:customers(name, phone)")
         .eq("company_id", company.id).eq("source", "call").eq("id", id).maybeSingle();
       if (error) throw error;
       if (!data) return null;
@@ -303,7 +303,13 @@ async function runTool(company: CompanyRow, name: string, args: Record<string, s
       const sameTime = data.scheduled_start
         ? Date.parse(data.scheduled_start) === Date.parse(args.slot_start)
         : !args.slot_start;
-      if (!sameTime || !["new", "scheduled", "dispatched"].includes(data.status)
+      // Only confirm a future, intact appointment. A stale replay must not
+      // turn a completed interval or a partially cleared job into a booking.
+      const intact = data.scheduled_start
+        ? data.status === "scheduled" && Date.parse(data.scheduled_start) > Date.now() &&
+          Date.parse(data.scheduled_end) > Date.parse(data.scheduled_start)
+        : data.scheduled_end == null && ["new", "dispatched"].includes(data.status);
+      if (!sameTime || !intact
           || data.urgency !== (args.urgency || "routine") || data.job_type !== jobType.id
           || (data.address ?? "") !== (args.address || "")
           || phoneKey(customer?.phone) !== phoneKey(customerPhone)
@@ -312,13 +318,15 @@ async function runTool(company: CompanyRow, name: string, args: Record<string, s
       }
       return { jobId: id, jobTypeLabel: jobType.label, start: data.scheduled_start as string | null };
     };
-    let resultJob = await replay();
-    if (!resultJob && args.slot_start) {
-      const iso = /^(\d{4}-\d{2}-\d{2})T(?:[01]\d|2[0-3]):[0-5]\d(?::[0-5]\d(?:\.\d{1,3})?)?(?:Z|[+-]\d\d:\d\d)$/.exec(args.slot_start);
+    if (args.slot_start) {
+      const iso = /^(\d{4}-\d{2}-\d{2})T(?:[01]\d|2[0-3]):[0-5]\d(?::00(?:\.0{1,3})?)?(?:Z|[+-]\d\d:\d\d)$/.exec(args.slot_start);
       const date = iso && new Date(iso[1] + "T00:00:00Z");
       if (!iso || !date || !Number.isFinite(date.getTime()) || date.toISOString().slice(0, 10) !== iso[1]) {
         return "Invalid date or time. Use an exact time returned by check_availability.";
       }
+    }
+    let resultJob = await replay();
+    if (!resultJob && args.slot_start) {
       const when = new Date(args.slot_start);
       const tz = company.timezone;
       const day = Number.isFinite(when.getTime()) && shopCalendar(tz).days.find(
