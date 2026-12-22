@@ -259,7 +259,7 @@ test("same-day move reads one Toronto date, checks both times and confirms just 
 test("voice search checks real Toronto slots and avoids the occupied requested hour",async()=>{
   const tz=require("date-fns-tz");
   const calendar={from(){return this},select(){return this},eq(){return this},in(){return this},gte(){return this},
-    lte(){return {data:[{id:"occupied",scheduled_start:"2026-12-21T16:00Z",scheduled_end:"2026-12-21T17:00Z"}]}}};
+    lte(){return {count:1,data:[{id:"occupied",scheduled_start:"2026-12-21T16:00Z",scheduled_end:"2026-12-21T17:00Z"}]}}};
   const {findOpenSlots}=load("scheduling",{...tz,...require("date-fns"),shopCalendar,supabaseAdmin:()=>calendar},"findOpenSlots");
   const deps={...tz,findOpenSlots,shopCalendar,getTradePack:()=>({}),getJobType:()=>({duration_minutes:60}),
     Date:class extends Date{constructor(...args){super(...(args.length?args:["2026-12-20T16:00:00Z"]))}}};
@@ -419,4 +419,16 @@ test("returning tool exposes clock corrections and time checks without repeated 
   assert.equal(props.local_time.type,"string");
   assert.match(returningInstructions,/Reuse exact answers/);
   assert.match(returningInstructions,/discard the previous choice/);
+});
+
+test("truncated or uncounted calendars cannot advertise appointment capacity",async()=>{
+  for(const count of [null,undefined,1,0]){
+    const calendar={from(){return this},select(_,opts){assert.equal(opts.count,"exact");return this},
+      eq(){return this},in(){return this},gte(){return this},lte(){return {data:[],count}}};
+    const {findOpenSlots}=load("scheduling",{...require("date-fns-tz"),...require("date-fns"),
+      shopCalendar,supabaseAdmin:()=>calendar},"findOpenSlots");
+    const result=findOpenSlots({...shop,business_hours:{thu:["08:00","17:00"]}},60,{now,firstDay:1,days:1});
+    if(count===0)assert.equal((await result).length,1);
+    else await assert.rejects(result,/Incomplete booking calendar/);
+  }
 });

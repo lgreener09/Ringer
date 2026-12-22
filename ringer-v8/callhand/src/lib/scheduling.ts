@@ -40,9 +40,9 @@ export async function findOpenSlots(
 
   const calendar = shopCalendar(tz, now);
   const horizon = addDays(now, days + 1);
-  const { data: jobs, error } = await supabaseAdmin()
+  const { data: jobs, count, error } = await supabaseAdmin()
     .from("jobs")
-    .select("id, scheduled_start, scheduled_end")
+    .select("id, scheduled_start, scheduled_end", { count: "exact" })
     .eq("company_id", company.id)
     .in("status", ["scheduled", "dispatched"])
     .gte("scheduled_end", now.toISOString())
@@ -52,6 +52,8 @@ export async function findOpenSlots(
   // Failing open here can double-book a customer.
   if (error) throw error;
   if (!Array.isArray(jobs)) throw new Error("Missing booking calendar");
+  // A truncated result could hide an occupied interval.
+  if (count !== jobs.length) throw new Error("Incomplete booking calendar");
   const busy = jobs
     .filter((j) => !opts.excludeJobId || j.id !== opts.excludeJobId)
     .map((j) => {

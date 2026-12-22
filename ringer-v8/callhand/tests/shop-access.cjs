@@ -65,7 +65,7 @@ test("ambiguous setup checks the exact submitted slug without repeating the writ
 
 test("recovery pages expose a dashboard check without a create button",async()=>{
   const Page=component("onboarding/page");
-  for(const error of ["setup-unconfirmed","shop-unavailable"]) {
+  for(const error of ["setup-unconfirmed","shop-unavailable",["untrusted","setup-unconfirmed"],["shop-unavailable","other"]]) {
     const html=renderToStaticMarkup(await Page({searchParams:Promise.resolve({error})}));
     assert.match(html,/role="alert"/);
     assert.match(html,/href="\/dashboard"/);
@@ -197,7 +197,7 @@ function overviewFixture(failures=[],mixed=[]) {
     };
   }};
   const deps={...require("date-fns-tz"),getPlan:()=>({features:{email:true,jobCardsToCrew:true}}),
-    supabaseServer:async()=>db,usageSummary:async()=>({used:5,included:20,percent:25}),isAfterHours:()=>false};
+    supabaseServer:async()=>db,usageSummary:async()=>{if(failures.includes("usage"))throw Error("private failure");return {used:5,included:20,percent:25}},isAfterHours:()=>false};
   const api=Function(...Object.keys(deps),src+"\nreturn {getOverview,todayRange,listCalls,listWorkers,listThreads,listJobs}")(...Object.values(deps));
   return {api,ctx,trace};
 }
@@ -240,7 +240,7 @@ test("dashboard retains open emergencies and callbacks through independent data 
 });
 
 test("overview renders recovery links instead of a false empty inbox during outages",async()=>{
-  const {api,ctx}=overviewFixture(["calls","workers","email_threads"]);
+  const {api,ctx}=overviewFixture(["calls","workers","email_threads","usage"]);
   const o=await api.getOverview(ctx);
   const blank=()=>null;
   const Page=component("dashboard/page",{
@@ -251,6 +251,8 @@ test("overview renders recovery links instead of a false empty inbox during outa
   });
   const html=renderToStaticMarkup(await Page());
   assert.match(html,/Visible callback/);
+  assert.match(html,/Usage unavailable/);
+  assert.doesNotMatch(html,/class="meter"/);
   assert.match(html,/Call counts unavailable/);
   assert.match(html,/Email replies unavailable/);
   assert.match(html,/1 open emergency/);
@@ -265,4 +267,36 @@ test("setup readiness rejects malformed hours, line, report and crew evidence",(
   assert.deepEqual(steps.slice(0,5).map(s=>s.done),[false,false,false,false,false]);
   company.ai_phone_number="+14165550142";
   assert.equal(setupSteps(company,[{duration_seconds:Infinity}],[],false)[4].done,false);
+});
+
+test("one valid day cannot mask other malformed business hours",()=>{
+  const {company,setupSteps}=setupFixture();
+  const ready=()=>setupSteps(company,[],[],false)[0].done;
+  company.business_hours.tue=null;
+  assert.equal(ready(),true);
+  company.business_hours.tue=["17:00","08:00"];
+  assert.equal(ready(),false);
+  company.business_hours.tue=["08:30","16:30"];
+  assert.equal(ready(),true);
+  company.business_hours={mon:null};
+  assert.equal(ready(),false);
+});
+
+test("customer history validates each shop and customer and sorts by absolute time",async()=>{
+  const source=stripTypeScriptTypes(fs.readFileSync("src/lib/dashboard/data.ts","utf8"))
+    .replace(/^import .*$/gm,"").replace(/export /g,"");
+  const visit={company_id:"shop",customer_id:"one",created_at:"2027-01-01T23:30:00-05:00"};
+  const customer={id:"one",company_id:"shop",jobs:[visit,{...visit,created_at:"2027-01-02T01:00:00Z"}]};
+  const read=async row=>{
+    const db={from(){return this},select(){return this},eq(k,v){assert.equal(k,"company_id");assert.equal(v,"shop");return this},
+      limit(){return this},order(){return this},throwOnError(){return {data:[row]}}};
+    const list=Function("supabaseServer",source+"\nreturn listCustomers")(async()=>db);
+    return list({company:{id:"shop"}});
+  };
+  const [result]=await read(customer);
+  assert.equal(result.last_job_at,visit.created_at);
+  assert.equal(result.job_count,2);
+  for(const patch of [{company_id:"other"},{jobs:null},{jobs:[{...visit,company_id:"other"}]},
+      {jobs:[{...visit,customer_id:"two"}]},{jobs:[{...visit,created_at:"invalid"}]}])
+    await assert.rejects(read({...customer,...patch}),/Could not verify/);
 });

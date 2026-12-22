@@ -11,7 +11,8 @@ export default async function Overview() {
   const pack = getTradePack(ctx.company.trade_pack);
   const tz = ctx.company.timezone;
   const setupLeft = o.setup.filter((s) => !s.done).length;
-  const meterColor = o.usage.percent >= 100 ? "var(--emergency)" : o.usage.percent >= 80 ? "var(--urgent)" : "var(--brand)";
+  const percent = o.usage?.percent ?? 0;
+  const meterColor = percent >= 100 ? "var(--emergency)" : percent >= 80 ? "var(--urgent)" : "var(--brand)";
 
   return (
     <div className="stack-lg">
@@ -54,13 +55,15 @@ export default async function Overview() {
         </Link>
         <div className="stat">
           <div className="stat-label">Minutes this month</div>
+          {o.usage ? <>
           <div className="stat-value">
             {o.usage.used}
             <span className="muted" style={{ fontSize: "1rem", fontWeight: 500 }}> / {o.usage.included}</span>
           </div>
           <div className="meter" style={{ marginTop: 6 }} aria-hidden="true">
-            <div style={{ width: `${Math.min(100, o.usage.percent)}%`, background: meterColor }} />
+            <div style={{ width: `${Math.min(100, percent)}%`, background: meterColor }} />
           </div>
+          </> : <p role="status">Usage unavailable. <a href="/dashboard">Reload overview</a></p>}
         </div>
       </div>
 

@@ -56,6 +56,8 @@ test("dashboard cards and long names fit at mobile and desktop widths", {skip:!c
         const submit=doc.querySelector('form.card button[type="submit"]');
         const message=doc.querySelector('form.card [role="alert"]');
         if (!submit || submit.getBoundingClientRect().height<44 || !message?.textContent.includes("10-digit")) return "setup";
+        const fields=[...doc.querySelectorAll('form.card #name, form.card #trade, form.card #phone')];
+        if(fields.length!==3 || fields.some(el=>el.getBoundingClientRect().height<44 || parseFloat(el.ownerDocument.defaultView.getComputedStyle(el).fontSize)<16))return "setup fields";
         const clocks=[...doc.querySelectorAll('.hours-row input[type="time"]')];
         if(clocks.length!==14 || clocks.some(el=>el.getBoundingClientRect().height<44))return "hours";
         const overflow=[doc.documentElement,...doc.querySelectorAll(".item,.stat,.topbar,.card-head,.alert-box,.spread,.banner,.wrap,.card,.card .btn,.hours-row")].some(el=>el.scrollWidth>el.clientWidth);

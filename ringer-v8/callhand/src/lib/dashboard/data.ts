@@ -174,11 +174,15 @@ export async function listCustomers(ctx: Ctx, q?: string): Promise<CustomerSumma
     rows = previewData().customers;
   } else {
     const supabase = await supabaseServer();
-    let req = supabase.from("customers").select("id, name, phone, email, created_at, jobs(created_at)").eq("company_id", ctx.company.id).limit(500);
+    let req = supabase.from("customers").select("company_id, id, name, phone, email, created_at, jobs(company_id, customer_id, created_at)").eq("company_id", ctx.company.id).limit(500);
     if (query) req = req.or(`name.ilike.%${query}%,phone.ilike.%${query}%,email.ilike.%${query}%`);
     const { data } = await req.order("created_at", { ascending: false }).throwOnError();
-    rows = (data ?? []).map((c) => {
-      const jobs = ((c as { jobs?: { created_at: string }[] }).jobs ?? []).map((j) => j.created_at).sort();
+    type Result = Omit<CustomerSummary, "job_count" | "last_job_at"> & { jobs: unknown };
+    rows = shopRows<Result>(ctx, data).map((c) => {
+      const visits = shopRows<{ customer_id: string; created_at: string }>(ctx, c.jobs);
+      if (!c.id || visits.some(j => j.customer_id !== c.id || !Number.isFinite(Date.parse(j.created_at))))
+        throw new Error("Could not verify customer history");
+      const jobs = visits.map(j => j.created_at).sort((a,b) => Date.parse(a) - Date.parse(b));
       return { id: c.id, name: c.name, phone: c.phone, email: c.email, created_at: c.created_at, job_count: jobs.length, last_job_at: jobs.pop() ?? null };
     });
   }
@@ -258,7 +262,7 @@ export interface Overview {
   needsCallback: Job[];
   emailsNeedingReply: Thread[] | null;
   todaysJobs: Job[];
-  usage: Usage;
+  usage: Usage | null;
   setup: { label: string; done: boolean; href: string }[];
   week: { calls: number | null; afterHours: number | null; booked: number; emergencies: number };
 }
@@ -281,7 +285,8 @@ async function emailSetup(ctx: Ctx): Promise<boolean | null> {
 function setupSteps(c: Company, calls: Call[] | null, workers: WorkerRef[] | null, email: boolean | null): Overview["setup"] {
   const features = getPlan(c.plan).features;
   const hasLine = /^\+1[2-9]\d{2}[2-9]\d{6}$/.test(c.ai_phone_number?.trim() ?? "");
-  const hasHours = Object.entries(c.business_hours ?? {}).some(([key, hours]) =>
+  const openDays = Object.entries(c.business_hours ?? {}).filter(([, hours]) => hours !== null);
+  const hasHours = openDays.length > 0 && openDays.every(([key, hours]) =>
     /^(mon|tue|wed|thu|fri|sat|sun)$/.test(key) && Array.isArray(hours) && hours.length === 2 && /^([01]\d|2[0-3]):[0-5]\d$/.test(hours[0]) &&
     /^([01]\d|2[0-3]):[0-5]\d$/.test(hours[1]) && hours[0] < hours[1]);
   const steps = [
@@ -314,7 +319,7 @@ export async function getOverview(ctx: Ctx): Promise<Overview> {
     listCalls(ctx, "all").catch(() => null),
     listThreads(ctx, "attention").catch(() => null),
     getPlan(ctx.company.plan).features.jobCardsToCrew ? listWorkers(ctx, false).catch(() => null) : [],
-    getUsage(ctx),
+    getUsage(ctx).catch(() => null),
     emailSetup(ctx),
   ]);
 

@@ -64,8 +64,11 @@ async function createCompany(formData: FormData) {
   redirect("/dashboard/settings?welcome=1");
 }
 
-export default async function Onboarding({ searchParams }: { searchParams: Promise<{ error?: string }> }) {
-  const sp = await searchParams;
+export default async function Onboarding({ searchParams }: { searchParams: Promise<{ error?: string | string[] }> }) {
+  const params = await searchParams;
+  // Repeated query parameters must never hide a pending recovery screen.
+  const errors = Array.isArray(params.error) ? params.error : [params.error];
+  const sp = { error: errors.find(value => value === "setup-unconfirmed" || value === "shop-unavailable") ?? errors[0] };
   if (sp.error === "shop-unavailable" || sp.error === "setup-unconfirmed") {
     return (
       <main className="wrap" style={{ maxWidth: 520 }}>
@@ -77,6 +80,7 @@ export default async function Onboarding({ searchParams }: { searchParams: Promi
       </main>
     );
   }
+  const fieldStyle = { minHeight: 44, fontSize: 16, maxWidth: "100%" } as const;
   const packs = listTradePacks();
   const knownErrors = Object.values(setupErrors);
   const message = sp.error && (knownErrors.includes(sp.error) ? sp.error : "Check your setup details and try again.");
@@ -88,11 +92,11 @@ export default async function Onboarding({ searchParams }: { searchParams: Promi
         {message && <p role="alert" style={{ color: "var(--emergency)", overflowWrap: "anywhere" }}>{message}</p>}
         <div>
           <label htmlFor="name">Business name</label>
-          <input id="name" name="name" autoComplete="organization" maxLength={100} required placeholder="e.g. Peel Region Plumbing" />
+          <input style={fieldStyle} id="name" name="name" autoComplete="organization" maxLength={100} required placeholder="e.g. Peel Region Plumbing" />
         </div>
         <div>
           <label htmlFor="trade">Trade</label>
-          <select id="trade" name="trade" defaultValue="plumbing">
+          <select style={fieldStyle} id="trade" name="trade" defaultValue="plumbing">
             {packs.map((p) => (
               <option key={p.id} value={p.id}>{p.label}</option>
             ))}
@@ -100,9 +104,9 @@ export default async function Onboarding({ searchParams }: { searchParams: Promi
         </div>
         <div>
           <label htmlFor="phone">Your Canadian mobile</label>
-          <input id="phone" name="phone" type="tel" inputMode="tel" autoComplete="tel" required placeholder="416 555 0123" />
+          <input style={fieldStyle} id="phone" name="phone" type="tel" inputMode="tel" autoComplete="tel" required placeholder="416 555 0123" />
         </div>
-        <label style={{ display: "flex", gap: 10, alignItems: "flex-start", fontWeight: 500 }}>
+        <label style={{ display: "flex", minHeight: 44, gap: 10, alignItems: "flex-start", fontWeight: 500 }}>
           <input type="checkbox" name="terms" required style={{ marginTop: 3 }} />
           <span>
             I agree to the <a href="/terms" target="_blank" rel="noreferrer">terms of service</a> and{" "}
