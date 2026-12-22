@@ -68,8 +68,9 @@ function words(text: unknown) {
 
 function confirmationTurns(messages: Speech[]) {
   // Only trust the most recent server result followed by one question and one answer.
-  const turns = messages.filter(m => ["user","bot","assistant","tool","tool_call_result"].includes(m.role ?? "")
-    && (m.role === "tool" || m.role === "tool_call_result" || normalizedName(m.message ?? m.content)));
+  // An empty transcript may be an interrupted answer. Never skip it to
+  // recover an older yes or cancellation phrase.
+  const turns = messages.filter(m => ["user","bot","assistant","tool","tool_call_result"].includes(m.role ?? ""));
   if (turns.length < 3) return null;
   const [tool, bot, user] = turns.slice(-3);
   if (!["tool", "tool_call_result"].includes(tool.role ?? "") ||
@@ -147,7 +148,7 @@ export async function manageVisit(company: CompanyRow, args: Args, caller: strin
   function proposal(target: string) {
     const question = `Should I move your appointment from ${spokenDate(job.scheduled_start, company.timezone, sameLocalDay(target))} to ${spokenDate(target, company.timezone)}?`;
     const receipts = [minute, minute - 1].map(bucket => digitsFor("move", [
-      company.id, callId!, phone, job.id, job.scheduled_start, job.scheduled_end, target, String(bucket),
+      company.id, callId!, phone, job.id, job.scheduled_start, job.scheduled_end, job.urgency, target, String(bucket),
     ], 12));
     return { question, receipts, prompt: `No change yet. Ask exactly: "${question}" Wait for yes. Internal only: slot=${target} move-ref=${receipts[0]}` };
   }

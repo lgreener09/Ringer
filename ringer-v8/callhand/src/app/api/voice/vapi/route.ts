@@ -365,6 +365,8 @@ async function runTool(company: CompanyRow, name: string, args: Record<string, s
         if (!error || typeof error !== "object" || !("code" in error)
             || (error.code !== "23505" && error.code !== "23P01")) throw error;
         resultJob = await replay();
+        if (!resultJob && error.code === "23P01")
+          return "That time was just taken. Call check_availability again and offer the new times.";
         if (!resultJob) throw error;
       }
     }

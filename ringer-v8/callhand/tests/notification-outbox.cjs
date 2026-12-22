@@ -101,7 +101,7 @@ test("only one production runner can send the requested inbox check",async()=>{
     const db={from(){return {
       update(p){this.patch=p;return this},select(){return this},gte(){return this},
       eq(k,v){if(k==="state")this.expected=v;return this},
-      async single(){if(this.patch.state)state=this.patch.state;return {data:{state}}},
+      async single(){if(this.patch.state)state=this.patch.state;return {data:{id:true,state,requested_at:new Date(Date.now()-5000).toISOString()}}},
       async maybeSingle(){if(this.expected!==state)return {data:null};return this.single()}
     }}};
     const check=load("src/lib/notification-check.ts",{
@@ -204,5 +204,32 @@ test("missing provider evidence goes to manual review and retains a trustworthy 
     assert.equal(f.writes[0].sid,reply.sid==="SM1"?"SM1":null);
     assert.equal(f.claims.length,2);
     assert.equal(f.calls.length,1);
+  }
+});
+
+test("alert readiness only confirms the original request after a verified claim and save",async()=>{
+  for(const mode of ["expired","invalid","future","changed","wrong-claim","lost-save","ok"]){
+    const requested=mode==="invalid"?"invalid":new Date(Date.now()+
+      (mode==="future"?60000:mode==="expired"?-960000:-5000)).toISOString();
+    let sends=0;
+    const db={from(){return {
+      update(p){this.patch=p;return this},select(){return this},
+      eq(k,v){if(k==="requested_at")this.request=v;return this},
+      async single(){
+        if(!this.patch.state)return {data:{id:true,state:"requested",requested_at:requested}};
+        assert.equal(this.request,requested);
+        return {data:mode==="lost-save"?null:{id:true}};
+      },
+      async maybeSingle(){
+        assert.equal(this.request,requested);
+        return {data:mode==="changed"?null:{id:mode!=="wrong-claim"}};
+      }
+    }}};
+    const check=load("src/lib/notification-check.ts",{
+      supabaseAdmin:()=>db,process:{env:{VERCEL_ENV:"production"}},sendAlertCheck:async()=>{sends++}
+    },"checkAlertChannel");
+    if(["invalid","future","wrong-claim","lost-save"].includes(mode))await assert.rejects(check(),/Check/);
+    else await check();
+    assert.equal(sends,["lost-save","ok"].includes(mode)?1:0);
   }
 });

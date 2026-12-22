@@ -21,17 +21,21 @@ function fixture(config = {}) {
   const customers = [{id:"one",name:"Liam",phone:"(416) 555-0123",company_id:"a"}];
   const job = {id:"j1",source:"call",status:"scheduled",urgency:"routine",company_id:"a",customer_id:"one",
     scheduled_start:config.start || "2026-12-17T19:00:00.000Z",scheduled_end:config.end || "2026-12-17T20:30:00.000Z"};
-  const jobs = [job];
+  const jobs = config.empty ? [] : [job];
   const db = {from(table) {
-    const rows = table === "customers" ? customers : jobs;
-    let data = rows.slice(), patch;
+    const rows = table === "customers" ? customers : table === "jobs" ? jobs : [];
+    let data = rows.slice(), patch, conflict=false;
     return {
-      select(){return this}, order(){return this},
+      select(){return this}, order(){return this}, limit(){return this}, upsert(){return {}},
       eq(k,v){data=data.filter(row=>row[k]===v);return this},
       in(k,v){data=data.filter(row=>v.includes(row[k]));return this},
-      insert(row){const result={id:"two",...row}; rows.push(result);data=[result];return this},
+      insert(row){
+        if(config.empty && table==="jobs" && jobs.some(j=>j.scheduled_start===row.scheduled_start)){
+          conflict=true;return this;
+        }
+        const result={id:"two",...row}; rows.push(result);data=[result];return this},
       update(row){patch=row;return this},
-      single(){return {data:data[0]}},
+      single(){return conflict?{error:{code:"23P01"}}:{data:data[0]}},
       maybeSingle(){if(patch && config.writeError)return {error:config.writeError};if(data.length===1) Object.assign(data[0],patch);return {data:data[0]}},
       then(resolve){resolve({data})}
     };
@@ -47,7 +51,7 @@ function fixture(config = {}) {
   const code=identity.bookingCode("a","j1",caller);
   const call=(args={},speech="",company=shop,phone=caller,id="call",at=now)=>manageVisit(company,
     {name:"liam",code,action:"lookup",...args},phone,id,Array.isArray(speech)?speech:[{role:"user",message:speech}],at);
-  return {job,customers,call,upsertCustomer};
+  return {job,customers,call,upsertCustomer,jobs,deps};
 }
 test("shared number separates names, reuses formatted variants",async()=>{
   const {customers,upsertCustomer}=fixture();
@@ -431,4 +435,72 @@ test("truncated or uncounted calendars cannot advertise appointment capacity",as
     if(count===0)assert.equal((await result).length,1);
     else await assert.rejects(result,/Incomplete booking calendar/);
   }
+});
+
+function journey(){
+  const {jobs,deps}=fixture({empty:true});
+  const day=shopCalendar(shop.timezone).days[2].key;
+  const tz=require("date-fns-tz");
+  const iso=hour=>tz.fromZonedTime(day+"T"+hour+":00:00",shop.timezone).toISOString();
+  const original=iso("10"), next=iso("13");
+  const company={...shop,business_hours:Object.fromEntries("sun mon tue wed thu fri sat".split(" ").map(d=>[d,["08:00","17:00"]]))};
+  const scope={...deps,...tz,createHash:crypto.createHash,validCallerId:s=>s,
+    getJobType:()=>({id:"drain",label:"Drain",duration_minutes:60}),
+    isSlotFree:async()=>true,findOpenSlots:async()=>[original,next].map(start=>({start,label:start}))};
+  const {createJobFromIntake}=load("jobs",scope,"createJobFromIntake");
+  const {manageVisit}=load("voice/returning",scope,"manageVisit");
+  const {runTool}=load("../app/api/voice/vapi/route",{...scope,createJobFromIntake,manageVisit},"runTool");
+  const invoke=(name,args,id,messages=[])=>runTool(company,name,args,{call:{id,customer:{number:caller}},artifact:{messages}});
+  const book=id=>invoke("book_job",{customer_name:"Alex Fixture",callback_number:caller,urgency:"routine",slot_start:original},id);
+  return {jobs,book,next,invoke,original};
+}
+
+test("synthetic voice journey keeps one job from booking code through lookup, move and cancellation",async()=>{
+  const {book,jobs,invoke,next}=journey();
+  const booked=await book("first");
+  assert.match(booked,/^Booked/);
+  const code=booked.match(/(?:\d ){7}\d/)[0].replaceAll(" ","");
+  const visit=(action,extra={},messages=[])=>invoke("manage_visit",{name:"Alex Fixture",code,action,...extra},"return",messages);
+  assert.match(await visit("lookup"),/10 AM/);
+  assert.match(await visit("options",{day:"same_day",local_time:"13:00"}),/1 PM/);
+  const result=await visit("move",{slot:next});
+  const turns=[{role:"tool",result},{role:"assistant",content:result.split('"')[1]},{role:"user",content:"yes"}];
+  assert.match(await visit("move",{slot:next,commit:true},turns),/moved to 1 PM/);
+  assert.equal(jobs[0].scheduled_start,next);
+  const cancel=cancellationTurns(await visit("cancel"));
+  assert.match(await visit("cancel",{commit:true},cancel),/cancelled/);
+  assert.match(await visit("lookup"),/No upcoming/);
+  assert.equal(jobs.length,1);
+  assert.equal(jobs[0].queue_alerts,false);
+});
+
+test("two distinct calls pass the availability check but only the winning insert confirms",async()=>{
+  const {book,jobs}=journey();
+  const results=await Promise.all([book("alpha"),book("beta")]);
+  assert.equal(results.filter(s=>s.startsWith("Booked")).length,1);
+  assert.equal(results.filter(s=>s.includes("just taken")).length,1);
+  assert.equal(jobs.length,1);
+});
+
+test("an interrupted turn cannot silently reuse an older move or cancellation answer",async()=>{
+  for(const action of ["cancel","move"]){
+    const {call,job}=fixture(),before={...job};
+    const result=await call({action,slot});
+    const turns=action==="cancel"?cancellationTurns(result):
+      [{role:"tool",result},{role:"bot",message:result.split('"')[1]},{role:"user",message:"yes"}];
+    for(const gap of [{role:"user",message:" "},{role:"bot",content:""}]){
+      for(const speech of [[...turns,gap],[...turns.slice(0,2),gap,turns[2]]])
+        assert.match(await call({action,slot,commit:true},speech),/No change/);
+    }
+    assert.deepEqual(job,before);
+  }
+});
+
+test("a changed job priority requires a fresh move confirmation",async()=>{
+  const {call,job}=fixture(),args={action:"move",slot};
+  const turns=result=>[{role:"tool",result},{role:"bot",message:result.split('"')[1]},{role:"user",message:"yes"}];
+  const stale=turns(await call(args));
+  job.urgency="urgent";
+  assert.match(await call({...args,commit:true},stale),/No change/);
+  assert.match(await call({...args,commit:true},turns(await call(args))),/moved/);
 });

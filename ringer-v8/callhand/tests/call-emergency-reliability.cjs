@@ -80,8 +80,8 @@ test("a failed watch write asks for a retry without downstream effects", async()
   assert.deepEqual([f.followups,f.usage],[[],[]]);
 });
 
-function emergencyBatch(ages, loseOwner = false) {
-  const claims = [], emails = [], saved = [];
+function emergencyBatch(ages, loseOwner = false, outage = false) {
+  const claims = [], emails = [], saved = [], polls = [];
   const dispatch = ages.map((age,i)=>({
     id:"dispatch"+i, job_id:"job"+i, company_id:"shop", emergency:true, kind:"dispatch",
     attempts:1, lease:"lease", sid:"sid"+i, created_at:new Date(Date.now()-age).toISOString()
@@ -117,11 +117,13 @@ function emergencyBatch(ages, loseOwner = false) {
     supabaseAdmin:()=>db,
     trackedSms:async (to,body,sid)=>{
       assert.ok(sid && !to && !body);
+      polls.push([to,body,sid]);
+      if(outage)throw Error("synthetic polling outage");
       return {sid,status:"queued"};
     },
-    escalateEmergency:async id=>emails.push(id)
+    escalateEmergency:async id=>{emails.push(id);if(outage && id==="job0")throw Error("synthetic email failure")}
   },"processNotificationOutbox");
-  return {run,claims,emails,saved};
+  return {run,claims,emails,saved,polls};
 }
 
 test("overdue dispatch polls claim multiple emergency emails in one bounded follow-up", async()=>{
@@ -192,4 +194,13 @@ test("incomplete job links suppress optional follow-up without replaying a saved
     assert.deepEqual(f.usage,[true]);
     assert.equal(f.row.vapi_call_id,"call");
   }
+});
+
+test("overdue poll outage escalates independently even when one synthetic email fails",async()=>{
+  const f=emergencyBatch([150000,180000,1000],false,true);
+  const totals=await f.run();
+  assert.deepEqual(totals,{accepted:3,pending:1,emailed:1});
+  assert.deepEqual(f.claims,[25,2]);
+  assert.deepEqual(f.emails.sort(),["job0","job1"]);
+  assert.deepEqual(f.polls,[["","","sid0"],["","","sid1"],["","","sid2"]]);
 });
