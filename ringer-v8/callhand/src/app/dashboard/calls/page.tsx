@@ -12,7 +12,7 @@ export default async function Calls({ searchParams }: { searchParams: Promise<{ 
   const sp = await searchParams;
   const tab = TABS.find((t) => t.id === sp.tab)?.id ?? "all";
   const ctx = await getCtx();
-  const calls = await listCalls(ctx, tab);
+  const calls = await listCalls(ctx, tab).catch(() => null);
 
   return (
     <div>
@@ -21,10 +21,17 @@ export default async function Calls({ searchParams }: { searchParams: Promise<{ 
       {!ctx.preview && <CallReview company={ctx.company.id} timezone={ctx.company.timezone}/>}
       <Tabs items={TABS.map((t) => ({ href: `/dashboard/calls?tab=${t.id}`, label: t.label, active: t.id === tab }))} />
       <div className="list">
-        {calls.length ? (
+        {calls === null ? (
+          <div className="alert-box err row" role="alert" style={{ flexWrap: "wrap" }}>
+            <span>Call history is unavailable. Reload it before booking to avoid a duplicate.</span>
+            <a className="btn secondary" style={{ minHeight: 44 }} href={`/dashboard/calls?tab=${tab}`}>Retry call history</a>
+          </div>
+        ) : calls.length ? (
           calls.map((c) => <CallItem key={c.id} call={c} />)
         ) : (
-          <Empty title="No calls yet">Once call forwarding is on, every answered call shows up here.</Empty>
+          <Empty title={tab === "all" ? "No calls yet" : "No matching calls"}>
+            {tab === "all" ? "Calls appear here after RINGER receives them." : "Check All calls for other recent activity."}
+          </Empty>
         )}
       </div>
     </div>

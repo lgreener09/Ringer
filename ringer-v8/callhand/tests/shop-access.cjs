@@ -302,3 +302,18 @@ test("customer history validates each shop and customer and sorts by absolute ti
       {jobs:[{...visit,customer_id:"two"}]},{jobs:[{...visit,created_at:"invalid"}]}])
     await assert.rejects(read({...customer,...patch}),/Could not verify/);
 });
+
+test("call history errors preserve independent review and the selected filter",async()=>{
+  const Page=component("dashboard/calls/page",{
+    "@/lib/dashboard/data":{getCtx:async()=>({company:{id:"fixture"}}),listCalls:async()=>{throw Error("private")}},
+    "../call-review":{CallReview:({company})=>"Flagged for "+company},
+    "../ui":{PageHead:()=>null,Tabs:()=>null,Empty:()=>"empty state"}
+  });
+  for(const tab of ["jobs","messages","untrusted"]){
+    const markup=renderToStaticMarkup(await Page({searchParams:Promise.resolve({tab})}));
+    assert.match(markup,/Flagged for fixture/);
+    assert.match(markup,/role="alert"/);
+    assert.ok(markup.includes('/dashboard/calls?tab='+(tab==="untrusted"?"all":tab)));
+    assert.doesNotMatch(markup,/empty state|private|untrusted/);
+  }
+});

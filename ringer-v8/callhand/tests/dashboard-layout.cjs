@@ -40,8 +40,18 @@ test("dashboard cards and long names fit at mobile and desktop widths", {skip:!c
     await settings.default({searchParams:Promise.resolve({})}));
   const hours=settingsHtml.match(/<section id="hours"[\s\S]*?<\/section>/)?.[0];
   assert.ok(hours);
+  const calls={};
+  const callsJs=ts.transpileModule(fs.readFileSync("src/app/dashboard/calls/page.tsx","utf8"),{
+    compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022,jsx:ts.JsxEmit.ReactJSX}
+  }).outputText;
+  const callDeps={...deps,"../ui":{PageHead:()=>null,Tabs:()=>null},
+    "../call-review":{CallReview:()=>null},
+    "@/lib/dashboard/data":{...deps["@/lib/dashboard/data"],listCalls:async()=>{throw Error("offline")}}};
+  Function("require","exports",callsJs)(key=>callDeps[key]??{},calls);
+  const callError=require("react-dom/server").renderToStaticMarkup(
+    await calls.default({searchParams:Promise.resolve({tab:"messages"})}));
   const warning = '<div class="banner warn" role="alert">Callback and inbox counts are unavailable. <a href="/dashboard">Reload overview</a></div>';
-  const srcdoc = ("<!doctype html>"+fixture+warning+recovery+setup+'<main class="content"><div class="card">'+hours+'</div></main>').replaceAll("&","&amp;").replaceAll('"',"&quot;");
+  const srcdoc = ("<!doctype html>"+fixture+callError+warning+recovery+setup+'<main class="content"><div class="card">'+hours+'</div></main>').replaceAll("&","&amp;").replaceAll('"',"&quot;");
   const widths=[320,375,390,430,768,1280];
   const frames=widths.map(width=>'<iframe width="'+width+'" height="1250" srcdoc="'+srcdoc+'" ></iframe>').join("");
   const file=path.join(dir,"index.html");
@@ -51,6 +61,8 @@ test("dashboard cards and long names fit at mobile and desktop widths", {skip:!c
       const results=[...document.querySelectorAll("iframe")].map(frame=>{
         const doc=frame.contentDocument;
         if (!doc?.querySelector(".stats")) return "missing";
+        const history=doc.querySelector('a[href="/dashboard/calls?tab=messages"]');
+        if(!history || history.getBoundingClientRect().height<44) return "call retry";
         const retry = doc.querySelector('section[role="alert"] a[href="/dashboard"]');
         if (!retry || retry.getBoundingClientRect().height < 44) return "retry target";
         const submit=doc.querySelector('form.card button[type="submit"]');
