@@ -16,7 +16,7 @@ function fixture(options = {}) {
   const db = {
     async rpc(name,args) {
       claims.push(args);
-      return {data:claims.length===1?[item]:[]};
+      return {data:claims.length===1?(options.batch?options.batch(item):[item]):[]};
     },
     from(table) {
       const filters = {};
@@ -29,9 +29,9 @@ function fixture(options = {}) {
             return {data:options.lost?null:{id:options.savedId??"row"}};
           }
           if(table===options.rejectLookup) throw Error("offline");
-          if(table==="companies") return {data:{oncall_phone:"primary",owner_phone:"owner",is_demo:options.demo}};
+          if(table==="companies") return {data:{id:"shop",oncall_phone:"primary",owner_phone:"owner",is_demo:options.demo??false,...options.shop}};
           assert.deepEqual(filters,{company_id:"shop",id:"job"});
-          return {data:{urgency:"emergency",status:"new",...options.job}};
+          return {data:{id:"job",company_id:"shop",urgency:"emergency",status:"new",...options.job}};
         }
       };
     }
@@ -40,7 +40,7 @@ function fixture(options = {}) {
     supabaseAdmin:()=>db, getPlan:()=>({features:{}}), getJobType:()=>({label:"Leak"}),
     getTradePack:()=>({}), jobCardText:()=>"fixture", smsConfigured:()=>!options.disabled,
     trackedSms:async (...args)=>{calls.push(args);if(options.err)throw options.err;
-      return {sid:"SM1",status:options.status||"queued",errorCode:options.code}},
+      return options.reply??{sid:"SM1",status:options.status||"queued",errorCode:options.code}},
     escalateEmergency:async id=>{mail.push(id);if(options.err)throw options.err},
     console:{error(){}}
   },"processNotificationOutbox");
@@ -147,4 +147,62 @@ test("missing job urgency keeps an escalation pending for another check",async()
   const f=fixture({item:{kind:"escalation"},job:{urgency:null}});
   assert.deepEqual(await f.run(),{pending:1});
   assert.deepEqual(f.mail,[]);
+});
+
+test("duplicate claims submit once while conflicting copies of the same row never submit",async()=>{
+  const once=fixture({batch:r=>[r,{...r}]});
+  assert.deepEqual(await once.run(),{accepted:1});
+  assert.equal(once.calls.length,1);
+  assert.equal(once.writes.length,1);
+  for(const change of [{lease:"other"},{kind:"owner"},{sid:"SM2"},{emergency:false}]){
+    const f=fixture({batch:r=>[r,{...r,...change}]});
+    await assert.rejects(f.run(),/incomplete/);
+    assert.deepEqual([f.calls,f.mail,f.writes],[[],[],[]]);
+  }
+});
+
+test("bad or out-of-scope claims do not prevent valid siblings from completing",async()=>{
+  for(const patch of [{job_id:"different"},{company_id:"other"},{lease:" "},{sid:""},
+    {attempts:-1},{kind:"other"},{kind:"escalation",sid:"SM1"}]){
+    const f=fixture({batch:r=>[{...r,id:"bad",...patch},r]});
+    await assert.rejects(f.run(),/incomplete/);
+    assert.equal(f.calls.length,1);
+    assert.equal(f.writes.length,1);
+    assert.deepEqual(f.mail,[]);
+  }
+});
+
+test("mismatched shop and job reads release the lease without sending any alert",async()=>{
+  for(const kind of ["dispatch","escalation"]){
+    for(const change of [{shop:{id:"other"}},{shop:{is_demo:null}},{job:{id:"other"}},
+      {job:{company_id:"other"}},{job:{status:"unknown"}}]){
+      const f=fixture({item:{kind},...change});
+      assert.deepEqual(await f.run(),{pending:1});
+      assert.equal(f.writes[0].last_error,"lookup_failed");
+      assert.equal(f.writes[0].lease,null);
+      assert.deepEqual([f.calls,f.mail],[[],[]]);
+    }
+  }
+});
+
+test("untrusted timing and stale priority cannot submit a fresh dispatch",async()=>{
+  for(const created_at of ["invalid",new Date(Date.now()+3600000).toISOString()]){
+    const f=fixture({item:{created_at}});
+    assert.deepEqual(await f.run(),{unknown:1});
+    assert.equal(f.claims.length,2);
+    assert.deepEqual(f.calls,[]);
+  }
+  const stale=fixture({job:{urgency:"routine"}});
+  assert.deepEqual(await stale.run(),{pending:1});
+  assert.deepEqual(stale.calls,[]);
+});
+
+test("missing provider evidence goes to manual review and retains a trustworthy identifier",async()=>{
+  for(const reply of [{sid:"SM1"},{sid:"SM1",status:" "},{sid:" ",status:"delivered"},{sid:42,status:"delivered"}]){
+    const f=fixture({reply});
+    assert.deepEqual(await f.run(),{unknown:1});
+    assert.equal(f.writes[0].sid,reply.sid==="SM1"?"SM1":null);
+    assert.equal(f.claims.length,2);
+    assert.equal(f.calls.length,1);
+  }
 });

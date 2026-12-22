@@ -216,7 +216,7 @@ test("voice booking rejects both Toronto fall-back offsets before creating a vis
 });
 
 test("emergency tracking distinguishes outages from a confirmed empty dashboard",async()=>{
-  for(const result of [new Error("offline"),{data:null},{data:[{}]},{error:true,data:[]},{data:[]},{data:[{job_id:"job"}]}]){
+  for(const result of [new Error("offline"),{data:null},{data:[{}]},{error:true,data:[]},{data:[]},{data:[{job_id:"job",company_id:"shop",jobs:{id:"job",company_id:"shop",status:"new"}}]}]){
     const db={from(){return this},select(){return this},eq(){return this},in(){return this},order(){return this},
       async limit(){if(result instanceof Error) throw result;return result}};
     const {emergencyDeliveryChecks}=load("lib/dashboard/data",{supabaseServer:()=>db},"emergencyDeliveryChecks");
@@ -382,4 +382,19 @@ test("voice slots require whole minutes and a valid calendar date even during re
   assert.match(await at(date+" 12:00:00Z"),/Invalid date/);
   assert.match(await at(date+"T12:00Z"),/^Booked/);
   assert.equal(jobs.size,1);
+});
+
+test("emergency monitoring deduplicates job warnings and rejects mismatched joined rows",async()=>{
+  const job={id:"job",company_id:"shop",status:"scheduled"};
+  const row={company_id:"shop",job_id:"job",jobs:job};
+  const read=async data=>{
+    const db={from(){return this},select(){return this},eq(){return this},in(){return this},order(){return this},
+      async limit(){return {data}}};
+    const {emergencyDeliveryChecks}=load("lib/dashboard/data",{supabaseServer:()=>db},"emergencyDeliveryChecks");
+    return emergencyDeliveryChecks({company:{id:"shop"}});
+  };
+  assert.deepEqual(await read([row,{...row,jobs:[job]}]),["job"]);
+  for(const patch of [{company_id:"other"},{jobs:null},{jobs:[job,job]},{jobs:{...job,company_id:"other"}},
+    {jobs:{...job,status:"cancelled"}},{jobs:{...job,id:"different"}}])
+    assert.equal(await read([row,{...row,...patch}]),null);
 });

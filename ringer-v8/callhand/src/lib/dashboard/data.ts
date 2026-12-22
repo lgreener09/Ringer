@@ -352,13 +352,21 @@ export async function emergencyDeliveryChecks(ctx: Ctx): Promise<string[] | null
   try {
     const db = await supabaseServer();
     const { data, error } = await db.from("notification_outbox")
-      .select("job_id,jobs!inner(status,company_id)")
+      .select("company_id,job_id,jobs!inner(id,status,company_id)")
       .eq("company_id", ctx.company.id).eq("jobs.company_id", ctx.company.id)
       .in("jobs.status", ["new", "scheduled"]).eq("emergency", true).eq("kind", "dispatch")
       .in("status", ["unknown", "exhausted", "pending", "sending", "accepted"])
       .order("created_at").limit(20);
-    if (error || !Array.isArray(data) || data.some(row => !row?.job_id)) return null;
-    return data.map(row => row.job_id);
+    if (error || !Array.isArray(data)) return null;
+    const ids = new Set<string>();
+    for (const row of data) {
+      const job = Array.isArray(row?.jobs) ? (row.jobs.length === 1 ? row.jobs[0] : null) : row?.jobs;
+      if (typeof row?.job_id !== "string" || !row.job_id.trim() || row.company_id !== ctx.company.id ||
+          job?.company_id !== ctx.company.id || job.id !== row.job_id ||
+          !["new","scheduled"].includes(job.status)) return null;
+      ids.add(row.job_id);
+    }
+    return [...ids];
   } catch {
     return null;
   }

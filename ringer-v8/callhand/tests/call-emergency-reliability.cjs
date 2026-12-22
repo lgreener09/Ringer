@@ -103,8 +103,8 @@ function emergencyBatch(ages, loseOwner = false) {
         select(){return this;}, eq(k,v){filters[k]=v;return this;},
         update(v){patch=v;return this;},
         single(){
-          if(table==="companies") return {data:{is_demo:false}};
-          if(table==="jobs") return {data:{status:"new",urgency:"emergency"}};
+          if(table==="companies") return {data:{id:"shop",is_demo:false}};
+          if(table==="jobs") return {data:{id:filters.id,company_id:"shop",status:"new",urgency:"emergency"}};
           assert.equal(table,"notification_outbox");
           if(filters.id==="lost") return {data:null};
           saved.push(patch.status);
