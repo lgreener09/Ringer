@@ -57,12 +57,30 @@ export async function findOpenSlots(
   if (!Array.isArray(jobs)) throw new Error("Missing booking calendar");
   // A truncated result could hide an occupied interval.
   if (count !== jobs.length) throw new Error("Incomplete booking calendar");
+  // Postgres timestamptz includes an explicit offset. Never let Date infer
+  // server-local time or roll an impossible calendar day into another month.
+  function instant(value: unknown) {
+    const match = typeof value === "string" &&
+      /^(\d{4}-\d{2}-\d{2})T(?:[01]\d|2[0-3]):[0-5]\d(?::[0-5]\d(?:\.\d{1,6})?)?(?:Z|[+-](?:[01]\d|2[0-3]):[0-5]\d)$/.exec(value);
+    if (!match || typeof value !== "string") throw new Error("Invalid busy interval");
+    const day = new Date(match[1] + "T00:00:00Z");
+    if (!Number.isFinite(+day) || day.toISOString().slice(0, 10) !== match[1]) throw new Error("Invalid busy interval");
+    return new Date(value);
+  }
+  // Check before excluding the current visit. Two copies could conceal
+  // conflicting intervals even when the returned count looks complete.
+  const seen = new Set<string>();
+  for (const job of jobs) {
+    if (!job?.id) continue;
+    if (seen.has(job.id)) throw new Error("Duplicate booking calendar row");
+    seen.add(job.id);
+  }
   const busy = jobs
     .filter((j) => !opts.excludeJobId || j.id !== opts.excludeJobId)
     .map((j) => {
-      const start = new Date(j.scheduled_start);
-      const end = new Date(j.scheduled_end);
-      if (!j.scheduled_start || !j.scheduled_end || !(start < end)) {
+      const start = instant(j.scheduled_start);
+      const end = instant(j.scheduled_end);
+      if (!(start < end)) {
         throw new Error("Invalid busy interval");
       }
       return [start, end] as const;
