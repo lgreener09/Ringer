@@ -87,6 +87,21 @@ if PGDATABASE=missing_fixture bash ops/backup.sh >/dev/null 2>&1; then
   exit 1
 fi
 test -z "$(ls -A "$BACKUP_DIR")"
+# A reachable database with public but no RINGER schema used to pass pg_dump.
+createdb empty_fixture
+for shape in empty incomplete; do
+  if PGDATABASE=empty_fixture bash ops/backup.sh >"$tmp/out" 2>"$tmp/err"; then
+    echo "Unexpected export of $shape schema" >&2
+    exit 1
+  fi
+  grep -q 'Required RINGER tables missing' "$tmp/err"
+  test ! -s "$tmp/out"
+  test -z "$(ls -A "$BACKUP_DIR")"
+  if [[ "$shape" == empty ]]; then
+    psql -X -d empty_fixture -v ON_ERROR_STOP=1 -c 'create table public.companies(id int); create table public.jobs(id int); create view public.calls as select 1 as id;'
+  fi
+done
+echo 'Empty and incomplete schemas rejected without publishing an archive.'
 archive=$(bash ops/backup.sh)
 test "$(stat -c %a "$archive")" = 600
 head -c 100 "$archive" > "$tmp/truncated"

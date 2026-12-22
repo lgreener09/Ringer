@@ -6,6 +6,14 @@ umask 077
 [[ "$PGHOST" == /* || ${PGSSLMODE:-} == verify-full ]] || { echo "Require verified TLS" >&2; exit 1; }
 [[ "$BACKUP_RECIPIENT" == age1* && -d "$BACKUP_DIR" && "$BACKUP_DIR" == /* ]] || exit 1
 export PGCONNECT_TIMEOUT=15
+# Reject an empty or unrelated schema before streaming any data. This checks
+# table metadata only. Operators must still verify the project independently.
+tables=$(psql -X -w -A -t -v ON_ERROR_STOP=1 -c "
+  SELECT count(*) FROM pg_catalog.pg_class c
+  JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+  WHERE n.nspname = 'public' AND c.relkind IN ('r','p')
+    AND c.relname IN ('companies','jobs','calls')")
+[[ "$tables" == 3 ]] || { echo "Required RINGER tables missing" >&2; exit 1; }
 tmp=$(mktemp "$BACKUP_DIR/.backup.XXXXXXXX")
 trap 'rm -f -- "$tmp"' EXIT
 stamp=$(date -u +%Y%m%dT%H%M%SZ)
