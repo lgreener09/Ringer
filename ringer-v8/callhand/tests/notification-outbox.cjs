@@ -233,3 +233,41 @@ test("alert readiness only confirms the original request after a verified claim 
     assert.equal(sends,["lost-save","ok"].includes(mode)?1:0);
   }
 });
+
+test("notification retry schedule stays unique and runs every minute",()=>{
+  const config=JSON.parse(fs.readFileSync("vercel.json","utf8"));
+  const entries=config.crons.filter(c=>c.path==="/api/cron/notification-retries");
+  assert.deepEqual(entries.map(c=>c.schedule),["* * * * *"]);
+});
+
+test("only authenticated retry ticks run the outbox and channel check once",async()=>{
+  for(const [secret,header,expected] of [
+    [undefined,"Bearer undefined",401],["","Bearer ",401],
+    ["fixture",null,401],["fixture","Bearer other",401],["fixture","Bearer fixture",200],
+  ]){
+    const work=[];
+    const cronAuthorized=load("src/lib/cron.ts",{process:{env:{CRON_SECRET:secret}}},"cronAuthorized");
+    const get=load("src/app/api/cron/notification-retries/route.ts",{
+      cronAuthorized,NextResponse:{json:(body,options)=>({body,status:options?.status??200})},
+      processNotificationOutbox:async()=>{work.push("outbox");return {processed:1}},
+      checkAlertChannel:async()=>{work.push("check")},
+    },"GET");
+    const result=await get({headers:{get:name=>name.toLowerCase()==="authorization"?header:null}});
+    assert.equal(result.status,expected);
+    assert.deepEqual(work,expected===200?["outbox","check"]:[]);
+  }
+});
+
+test("retry failures return a generic error without replaying work",async()=>{
+  for(const failure of ["outbox","check"]){
+    const work=[];
+    const run=async name=>{work.push(name);if(name===failure)throw Error("private fixture")};
+    const get=load("src/app/api/cron/notification-retries/route.ts",{
+      cronAuthorized:()=>true,NextResponse:{json:(body,options)=>({body,status:options?.status})},
+      processNotificationOutbox:()=>run("outbox"),checkAlertChannel:()=>run("check"),
+      console:{error(){}},
+    },"GET");
+    assert.deepEqual(await get({}),{status:503,body:{error:"retry unavailable"}});
+    assert.deepEqual(work,failure==="outbox"?["outbox"]:["outbox","check"]);
+  }
+});
