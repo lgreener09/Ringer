@@ -36,10 +36,13 @@ export default async function Overview() {
         </div>
       )}
       {!ctx.preview && <CallReview compact company={ctx.company.id} timezone={tz}/>}
+      {o.callsToday === null && <div role="alert" className="alert-box err">
+        Call counts unavailable. <Link href="/dashboard/calls">Check recent calls</Link>
+      </div>}
       <div className="stats">
         <div className="stat">
           <div className="stat-label">Calls answered today</div>
-          <div className="stat-value">{o.callsToday}</div>
+          <div className="stat-value">{o.callsToday ?? "—"}</div>
         </div>
         <div className="stat">
           <div className="stat-label">New jobs today</div>
@@ -68,12 +71,15 @@ export default async function Overview() {
               <h2>Needs your attention</h2>
               <Link href="/dashboard/jobs?tab=open">View jobs</Link>
             </div>
-            {o.needsCallback.length + o.emailsNeedingReply.length === 0 ? (
+            {o.emailsNeedingReply === null && <div role="alert" className="alert-box err">
+              Email replies unavailable. <Link href="/dashboard/inbox">Check inbox</Link>
+            </div>}
+            {o.needsCallback.length === 0 && o.emailsNeedingReply?.length === 0 ? (
               <div className="list"><Empty title="No pending replies">No new callbacks or emails need a reply.</Empty></div>
             ) : (
               <div className="list">
                 {o.needsCallback.map((j) => <JobItem key={j.id} job={j} tz={tz} pack={pack} />)}
-                {o.emailsNeedingReply.map((t) => <ThreadItem key={t.id} t={t} />)}
+                {o.emailsNeedingReply?.map((t) => <ThreadItem key={t.id} t={t} />)}
               </div>
             )}
           </section>
@@ -97,8 +103,8 @@ export default async function Overview() {
           <section className="card stack">
             <h2>Last 7 days</h2>
             <dl className="dl" style={{ gridTemplateColumns: "1fr auto" }}>
-              <dt>Calls answered</dt><dd><strong>{o.week.calls}</strong></dd>
-              <dt>After-hours calls</dt><dd><strong>{o.week.afterHours}</strong></dd>
+              <dt>Calls answered</dt><dd><strong>{o.week.calls ?? "—"}</strong></dd>
+              <dt>After-hours calls</dt><dd><strong>{o.week.afterHours ?? "—"}</strong></dd>
               <dt>Jobs booked</dt><dd><strong>{o.week.booked}</strong></dd>
               <dt>Emergency requests</dt><dd><strong>{o.week.emergencies}</strong></dd>
             </dl>

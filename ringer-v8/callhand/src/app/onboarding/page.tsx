@@ -53,8 +53,9 @@ async function createCompany(formData: FormData) {
   }
   if (!confirmed) {
     try {
-      const result = await supabase.from("companies").select("id").eq("slug", slug).maybeSingle();
-      confirmed = !result.error && typeof result.data?.id === "string" && !!result.data.id.trim();
+      const result = await supabase.from("companies").select("id, slug, name, trade_pack").eq("slug", slug).maybeSingle();
+      confirmed = !result.error && typeof result.data?.id === "string" && !!result.data.id.trim() &&
+        result.data.slug === slug && result.data.name === name && result.data.trade_pack === trade;
     } catch {
       // Recovery below checks membership before offering another setup form.
     }

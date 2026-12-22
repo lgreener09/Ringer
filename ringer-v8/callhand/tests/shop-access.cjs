@@ -48,10 +48,12 @@ test("ambiguous setup checks the exact submitted slug without repeating the writ
   const src = fs.readFileSync("src/app/onboarding/page.tsx","utf8").split("export default async function")[0];
   const form = new FormData();
   for(const [k,v] of Object.entries({name:"Fixture Shop",phone:"+14165550123",terms:"on",request:"b".repeat(32)})) form.set(k,v);
-  for(const recovered of ["shop",null,"   ",42]) {
+  for(const recovered of ["shop",null,"   ",42,"wrong-slug","wrong-name","wrong-trade"]) {
     let writes=0, slug;
     const db = {async rpc(){writes++;throw Error("connection lost")},from(){return this},select(){return this},
-      eq(key,value){slug=[key,value];return this},async maybeSingle(){return {data:recovered?{id:recovered}:null}}};
+      eq(key,value){slug=[key,value];return this},async maybeSingle(){return {data:recovered?{id:recovered,
+        slug:recovered==="wrong-slug"?"other":slug[1],name:recovered==="wrong-name"?"Other":"Fixture Shop",
+        trade_pack:recovered==="wrong-trade"?"other":"plumbing"}:null}}};
     const create = Function("listTradePacks","phoneKey","redirect","supabaseServer","TERMS_VERSION",
       stripTypeScriptTypes(src).replace(/^import .*$/gm,"")+"\nreturn createCompany")(
       ()=>[{id:"plumbing"}],phone=>phone,redirect,async()=>db,"v1");
@@ -168,4 +170,99 @@ test("inactive crew, blank shop details and reversed hours keep setup open",()=>
   company.services_offered="Plumbing";
   company.business_hours.mon=["08:00","17:00"];
   assert.ok(setupSteps(company,[],[{active:true}],true).slice(0,3).every(s=>s.done));
+});
+
+function overviewFixture(failures=[],mixed=[]) {
+  const src=stripTypeScriptTypes(fs.readFileSync("src/lib/dashboard/data.ts","utf8"))
+    .replace(/^import .*$/gm,"").replace(/export /g,"");
+  const ctx={company:{id:"fixture",timezone:"America/Toronto",plan:"pro",ai_phone_number:"+14165550142"}};
+  const trace=[];
+  const db={from(table){
+    const request={table,filters:[]};trace.push(request);
+    return {
+      select(fields,opts){request.fields=fields;if(opts?.head)this.count=1;return this},
+      eq(key,value){request.filters.push([key,value]);return this},
+      in(key,values){request.statuses=values;return this},
+      order(){return this},limit(){return this},gte(){return this},lt(){return this},
+      async throwOnError(){
+        if(failures.includes(table))throw Error("private failure");
+        const row={company_id:"fixture",id:"demo",created_at:new Date().toISOString()};
+        if(mixed.includes(table))return {data:[row,{...row,company_id:"other"}]};
+        if(table==="jobs")return {data:request.statuses.includes("new")?
+          [{...row,status:"new",urgency:"emergency",scheduled_start:null}]:[]};
+        if(table==="workers")return {data:[{...row,active:true}]};
+        if(table==="calls")return {data:[{...row,duration_seconds:30}]};
+        return {data:[]};
+      }
+    };
+  }};
+  const deps={...require("date-fns-tz"),getPlan:()=>({features:{email:true,jobCardsToCrew:true}}),
+    supabaseServer:async()=>db,usageSummary:async()=>({used:5,included:20,percent:25}),isAfterHours:()=>false};
+  const api=Function(...Object.keys(deps),src+"\nreturn {getOverview,todayRange,listCalls,listWorkers,listThreads,listJobs}")(...Object.values(deps));
+  return {api,ctx,trace};
+}
+
+test("Toronto dashboard uses both local midnights across DST and year rollover",()=>{
+  const {api}=overviewFixture();
+  for(const [instant,start,end] of [
+    ["2027-01-01T03:59Z","2026-12-31T05:00Z","2027-01-01T05:00Z"],
+    ["2027-01-01T05:00Z","2027-01-01T05:00Z","2027-01-02T05:00Z"],
+    ["2027-03-14T12:00Z","2027-03-14T05:00Z","2027-03-15T04:00Z"],
+    ["2027-11-07T06:30Z","2027-11-07T04:00Z","2027-11-08T05:00Z"]
+  ])assert.deepEqual(api.todayRange("America/Toronto",new Date(instant)).map(Number),[Date.parse(start),Date.parse(end)]);
+});
+
+test("shop-scoped dashboard lists reject mixed results before displaying any row",async()=>{
+  const {api,ctx,trace}=overviewFixture([],["calls","workers","email_threads","jobs"]);
+  for(const [name,arg] of [["listCalls","all"],["listWorkers",false],["listThreads","attention"],["listJobs","today"]]){
+    await assert.rejects(api[name](ctx,arg),/Could not verify/);
+    const req=trace.at(-1);
+    assert.deepEqual(req.filters[0],["company_id","fixture"]);
+    assert.ok(req.fields==="*" || req.fields.includes("company_id"));
+  }
+});
+
+test("dashboard retains open emergencies and callbacks through independent data outages",async()=>{
+  for(let mask=0;mask<8;mask++){
+    const {api,ctx}=overviewFixture(["calls","workers","email_threads"].filter((_,i)=>mask&(1<<i)));
+    const o=await api.getOverview(ctx);
+    assert.equal(o.openEmergencies,1);
+    assert.equal(o.needsCallback.length,1);
+    assert.equal(o.callsToday,mask&1?null:1);
+    assert.equal(o.week.calls,mask&1?null:1);
+    assert.equal(o.week.afterHours,mask&1?null:0);
+    assert.deepEqual(o.emailsNeedingReply,mask&4?null:[]);
+    assert.equal(o.setup.some(x=>x.label.startsWith("Crew status unavailable")),!!(mask&2));
+    assert.equal(o.setup.some(x=>x.label.startsWith("Call status unavailable")),!!(mask&1));
+  }
+  const {api,ctx}=overviewFixture(["jobs"]);
+  await assert.rejects(api.getOverview(ctx),/private failure/);
+});
+
+test("overview renders recovery links instead of a false empty inbox during outages",async()=>{
+  const {api,ctx}=overviewFixture(["calls","workers","email_threads"]);
+  const o=await api.getOverview(ctx);
+  const blank=()=>null;
+  const Page=component("dashboard/page",{
+    "next/link":{default:"a"},"./call-review":{CallReview:blank},"@/lib/notify":{smsConfigured:()=>true},
+    "@/lib/dashboard/data":{getCtx:async()=>ctx,getOverview:async()=>o,emergencyDeliveryChecks:async()=>[]},
+    "@/lib/trade-packs":{getTradePack:()=>({})},
+    "./ui":{Empty:({title})=>title,PageHead:blank,JobItem:()=>"Visible callback",ThreadItem:blank,Icon:blank}
+  });
+  const html=renderToStaticMarkup(await Page());
+  assert.match(html,/Visible callback/);
+  assert.match(html,/Call counts unavailable/);
+  assert.match(html,/Email replies unavailable/);
+  assert.match(html,/1 open emergency/);
+  assert.doesNotMatch(html,/No pending replies|private failure/);
+});
+
+test("setup readiness rejects malformed hours, line, report and crew evidence",()=>{
+  const {company,setupSteps}=setupFixture();
+  company.business_hours={holiday:["08:00","17:00"],mon:["08:00","17:00","extra"]};
+  company.ai_phone_number="pending";
+  const steps=setupSteps(company,[{duration_seconds:30}],[{active:"false"}],false);
+  assert.deepEqual(steps.slice(0,5).map(s=>s.done),[false,false,false,false,false]);
+  company.ai_phone_number="+14165550142";
+  assert.equal(setupSteps(company,[{duration_seconds:Infinity}],[],false)[4].done,false);
 });

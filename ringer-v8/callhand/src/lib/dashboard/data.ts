@@ -1,6 +1,6 @@
 import { redirect } from "next/navigation";
-import { startOfDay, addDays } from "date-fns";
-import { fromZonedTime, toZonedTime, formatInTimeZone } from "date-fns-tz";
+import { addDays } from "date-fns";
+import { fromZonedTime, formatInTimeZone } from "date-fns-tz";
 import { supabaseServer, requireCompany } from "@/lib/supabase/server";
 import { usageSummary } from "@/lib/usage";
 import { getPlan } from "@/lib/plans";
@@ -30,11 +30,13 @@ const JOB_SELECT =
 
 /** Start and end of "today" in the shop's own timezone, as UTC instants. */
 export function todayRange(tz: string, now = new Date()): [Date, Date] {
-  const localStart = startOfDay(toZonedTime(now, tz));
-  const day = formatInTimeZone(fromZonedTime(localStart, tz), tz, "yyyy-MM-dd");
-  const start = fromZonedTime(`${day}T00:00:00`, tz);
-  const nextDay = formatInTimeZone(addDays(localStart, 1), tz, "yyyy-MM-dd");
-  return [start, fromZonedTime(`${nextDay}T00:00:00`, tz)];
+  // Increment the calendar date without applying the server's UTC offset.
+  // Convert each midnight independently so DST days can span 23 or 25 hours.
+  const day = formatInTimeZone(now, tz, "yyyy-MM-dd");
+  const next = new Date(day + "T00:00:00Z");
+  next.setUTCDate(next.getUTCDate() + 1);
+  const tomorrow = next.toISOString().slice(0, 10);
+  return [fromZonedTime(day + "T00:00:00", tz), fromZonedTime(tomorrow + "T00:00:00", tz)];
 }
 
 export type JobTab = "open" | "today" | "upcoming" | "done";
@@ -47,6 +49,13 @@ function cleanQuery(q: string | undefined): string {
 function matches(job: Job, q: string): boolean {
   const hay = [job.summary, job.address, job.customer?.name, job.customer?.phone].filter(Boolean).join(" ").toLowerCase();
   return hay.includes(q.toLowerCase());
+}
+
+// Keep query scoping and independently reject incomplete or mixed-shop results.
+function shopRows<T>(ctx: Ctx, rows: unknown): T[] {
+  if (!ctx.company.id || !Array.isArray(rows) || rows.some(row => row?.company_id !== ctx.company.id))
+    throw new Error("Could not verify dashboard records");
+  return rows as T[];
 }
 
 export async function listJobs(ctx: Ctx, tab: JobTab, q?: string): Promise<Job[]> {
@@ -64,14 +73,14 @@ export async function listJobs(ctx: Ctx, tab: JobTab, q?: string): Promise<Job[]
   }
 
   const supabase = await supabaseServer();
-  let req = supabase.from("jobs").select(JOB_SELECT).eq("company_id", ctx.company.id).limit(200);
+  let req = supabase.from("jobs").select("company_id, " + JOB_SELECT).eq("company_id", ctx.company.id).limit(200);
   if (tab === "open") req = req.in("status", ["new", "scheduled", "dispatched"]);
   if (tab === "done") req = req.in("status", ["done", "cancelled"]);
   if (tab === "today") req = req.in("status", ["scheduled", "dispatched"]).gte("scheduled_start", start.toISOString()).lt("scheduled_start", end.toISOString());
   if (tab === "upcoming") req = req.in("status", ["scheduled", "dispatched"]).gte("scheduled_start", end.toISOString());
   if (query) req = req.or(`summary.ilike.%${query}%,address.ilike.%${query}%`);
   const { data } = await req.order("created_at", { ascending: false }).throwOnError();
-  return sortJobs((data ?? []) as unknown as Job[], tab);
+  return sortJobs(shopRows<Job>(ctx, data), tab);
 }
 
 function sortJobs(jobs: Job[], tab: JobTab): Job[] {
@@ -122,7 +131,7 @@ export async function listCalls(ctx: Ctx, filter: "all" | "jobs" | "messages"): 
   } else {
     const supabase = await supabaseServer();
     const { data } = await supabase.from("calls").select("*").eq("company_id", ctx.company.id).order("created_at", { ascending: false }).limit(200).throwOnError();
-    calls = (data ?? []) as Call[];
+    calls = shopRows<Call>(ctx, data);
   }
   if (filter === "jobs") return calls.filter((c) => c.job_id);
   if (filter === "messages") return calls.filter((c) => !c.job_id);
@@ -137,11 +146,11 @@ export async function listThreads(ctx: Ctx, filter: "attention" | "all"): Promis
     const supabase = await supabaseServer();
     let query = supabase
       .from("email_threads")
-      .select("id, subject, status, job_id, updated_at, customer:customers(id, name, phone, email), messages:email_messages(direction, from_email, body, created_at)").eq("company_id", ctx.company.id);
+      .select("company_id, id, subject, status, job_id, updated_at, customer:customers(id, name, phone, email), messages:email_messages(direction, from_email, body, created_at)").eq("company_id", ctx.company.id);
     if (filter === "attention") query = query.eq("status", "needs_human");
     const { data } = await query.order("updated_at", { ascending: false })
       .limit(200).throwOnError();
-    threads = ((data ?? []) as unknown as Thread[]).map(sortMessages);
+    threads = shopRows<Thread>(ctx, data).map(sortMessages);
   }
   threads = [...threads].sort((a, b) => b.updated_at.localeCompare(a.updated_at));
   return filter === "attention" ? threads.filter((t) => t.status === "needs_human") : threads;
@@ -219,10 +228,10 @@ export async function getCustomer(ctx: Ctx, id: string): Promise<{ customer: Cus
 export async function listWorkers(ctx: Ctx, includeInactive = true): Promise<WorkerRef[]> {
   if (ctx.preview) return PREVIEW_WORKERS;
   const supabase = await supabaseServer();
-  let req = supabase.from("workers").select("id, name, phone, active").eq("company_id", ctx.company.id).order("created_at");
+  let req = supabase.from("workers").select("company_id, id, name, phone, active").eq("company_id", ctx.company.id).order("created_at");
   if (!includeInactive) req = req.eq("active", true);
   const { data } = await req.throwOnError();
-  return (data ?? []) as WorkerRef[];
+  return shopRows<WorkerRef>(ctx, data);
 }
 
 export async function getUsage(ctx: Ctx): Promise<Usage> {
@@ -243,15 +252,15 @@ export async function getUsage(ctx: Ctx): Promise<Usage> {
 }
 
 export interface Overview {
-  callsToday: number;
+  callsToday: number | null;
   jobsBookedToday: number;
   openEmergencies: number;
   needsCallback: Job[];
-  emailsNeedingReply: Thread[];
+  emailsNeedingReply: Thread[] | null;
   todaysJobs: Job[];
   usage: Usage;
   setup: { label: string; done: boolean; href: string }[];
-  week: { calls: number; afterHours: number; booked: number; emergencies: number };
+  week: { calls: number | null; afterHours: number | null; booked: number; emergencies: number };
 }
 
 // A cleared inbox can still have a history. Only request a count for the active shop.
@@ -269,23 +278,23 @@ async function emailSetup(ctx: Ctx): Promise<boolean | null> {
   }
 }
 
-function setupSteps(c: Company, calls: Call[], workers: WorkerRef[], email: boolean | null): Overview["setup"] {
+function setupSteps(c: Company, calls: Call[] | null, workers: WorkerRef[] | null, email: boolean | null): Overview["setup"] {
   const features = getPlan(c.plan).features;
-  const hasLine = !!c.ai_phone_number?.trim();
-  const hasHours = Object.values(c.business_hours ?? {}).some(hours =>
-    hours && /^([01]\d|2[0-3]):[0-5]\d$/.test(hours[0]) &&
+  const hasLine = /^\+1[2-9]\d{2}[2-9]\d{6}$/.test(c.ai_phone_number?.trim() ?? "");
+  const hasHours = Object.entries(c.business_hours ?? {}).some(([key, hours]) =>
+    /^(mon|tue|wed|thu|fri|sat|sun)$/.test(key) && Array.isArray(hours) && hours.length === 2 && /^([01]\d|2[0-3]):[0-5]\d$/.test(hours[0]) &&
     /^([01]\d|2[0-3]):[0-5]\d$/.test(hours[1]) && hours[0] < hours[1]);
   const steps = [
     { label: "Add your business hours", done: hasHours, href: "/dashboard/settings#hours" },
     { label: "Fill in your shop profile", done: !!(c.services_offered?.trim() || c.pricing_policy?.trim()), href: "/dashboard/profile" },
   ];
   if (features.jobCardsToCrew) {
-    steps.push({ label: "Add an active crew member", done: workers.some(w => w.active), href: "/dashboard/crew" });
+    steps.push({ label: workers === null ? "Crew status unavailable. Check your crew" : "Add an active crew member", done: workers?.some(w => w.active === true) ?? false, href: "/dashboard/crew" });
   }
   steps.push(
     { label: "Get your Ringer number", done: hasLine, href: "/dashboard/settings#phone" },
-    { label: "Receive a call report", done: hasLine && calls.some(call =>
-      !!call.ended_reason?.trim() || (typeof call.duration_seconds === "number" && call.duration_seconds > 0)),
+    { label: calls === null ? "Call status unavailable. Check recent calls" : "Receive a call report", done: hasLine && calls !== null && calls.some(call =>
+      !!call.ended_reason?.trim() || (typeof call.duration_seconds === "number" && Number.isFinite(call.duration_seconds) && call.duration_seconds > 0)),
       href: hasLine ? "/dashboard/calls" : "/dashboard/settings#phone" },
   );
   if (features.email) steps.push({
@@ -302,27 +311,27 @@ export async function getOverview(ctx: Ctx): Promise<Overview> {
   const [openJobs, todaysJobs, calls, threads, workers, usage, email] = await Promise.all([
     listJobs(ctx, "open"),
     listJobs(ctx, "today"),
-    listCalls(ctx, "all"),
-    listThreads(ctx, "attention"),
-    listWorkers(ctx, false),
+    listCalls(ctx, "all").catch(() => null),
+    listThreads(ctx, "attention").catch(() => null),
+    getPlan(ctx.company.plan).features.jobCardsToCrew ? listWorkers(ctx, false).catch(() => null) : [],
     getUsage(ctx),
     emailSetup(ctx),
   ]);
 
   const c = ctx.company;
   const weekAgo = Date.now() - 7 * 24 * 3600_000;
-  const weekCalls = calls.filter((k) => new Date(k.created_at).getTime() >= weekAgo);
+  const weekCalls = calls?.filter((k) => new Date(k.created_at).getTime() >= weekAgo);
   const allJobs = ctx.preview ? previewData().jobs : [...openJobs, ...(await listJobs(ctx, "done"))];
   const weekJobs = allJobs.filter((j) => new Date(j.created_at).getTime() >= weekAgo);
 
   return {
     week: {
-      calls: weekCalls.length,
-      afterHours: weekCalls.filter((k) => isAfterHours(k.created_at, c.timezone, c.business_hours)).length,
+      calls: weekCalls?.length ?? null,
+      afterHours: weekCalls?.filter((k) => isAfterHours(k.created_at, c.timezone, c.business_hours)).length ?? null,
       booked: weekJobs.filter((j) => j.status !== "cancelled" && j.scheduled_start).length,
       emergencies: weekJobs.filter((j) => j.urgency === "emergency").length,
     },
-    callsToday: calls.filter((k) => inToday(k.created_at)).length,
+    callsToday: calls?.filter((k) => inToday(k.created_at)).length ?? null,
     jobsBookedToday: allJobs.filter((j) => j.status !== "cancelled" && inToday(j.created_at)).length,
     openEmergencies: openJobs.filter((j) => j.urgency === "emergency").length,
     needsCallback: openJobs.filter((j) => !j.scheduled_start && j.status === "new"),
