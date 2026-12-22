@@ -127,7 +127,7 @@ test("phone preview fits six widths through setup, recovery and completion",{ski
   const dir=fs.mkdtempSync(path.join(require("node:os").tmpdir(),"phone-preview-"));
   t.after(()=>fs.rmSync(dir,{recursive:true,force:true}));
   const check=step(ready,"continue");
-  const states=[initial,{...ready,carrier:"rogers"},step(step(initial,"scenario","lost"),"start"),check,step(check,"voicemail"),step(check,"test")];
+  const states=[initial,step(step(initial,"scenario","uncertain"),"start"),{...ready,carrier:"rogers"},step(step(initial,"scenario","lost"),"start"),check,step(check,"voicemail"),step(check,"test")];
   const fallback=step(step(initial,"scenario","unavailable"),"start");
   states.push(fallback,step(fallback,"switch"),step(step(initial,"scenario","blocked"),"start"));
   const views=states.map(s=>screen(s).html).join("");
@@ -185,3 +185,29 @@ test("another provider's receipt or greeting cannot verify a demo route",()=>{
   assert.equal(unresolved.assistant,undefined);
   assert.equal(step(initial,"provider","unknown"),initial);
 });
+
+for (const provider of ["twilio","telnyx"]) {
+  test(provider+" checks an uncertain order before assigning the original line",()=>{
+    const order=step(step(step(initial,"provider",provider),"scenario","uncertain"),"start");
+    assert.equal(order.phase,"uncertain");
+    assert.match(screen(order).html,/Check the original request/);
+    const pending=step(order,"recover");
+    assert.equal(pending.phase,"pending");
+    assert.equal(pending.requested,order.requested);
+    for (const state of [order,pending]) {
+      assert.equal(state.receipt,undefined);
+      assert.equal(state.assistant,undefined);
+      for (const action of ["switch","start","continue","test","provider"])
+        assert.equal(step(state,action,model.alternate(provider)),state);
+      for (const requested of [undefined,{...order.requested,shop:"Other"},
+        {...order.requested,provider:model.alternate(provider)},{...order.requested,line:"+14165550199"}]) {
+        const stale={...state,requested};
+        assert.equal(step(stale,"recover"),stale);
+      }
+    }
+    const approved=step(pending,"recover");
+    assert.equal(approved.phase,"guide");
+    assert.deepEqual(approved.receipt,order.requested);
+    assert.equal(step(approved,"recover"),approved);
+  });
+}

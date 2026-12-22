@@ -10,6 +10,7 @@ const guidance = {
   telus: "Ask TELUS to confirm forwarding eligibility, voicemail behaviour and charges for your mobile plan.",
 };
 const issues = {
+  uncertain: ["Order status unknown. Check the original request before continuing.", "Simulate pending response"],
   pending: ["Waiting for number approval. No number assigned.", "Simulate approval"],
   reconcile: ["The number response was lost. Check the existing assignment before retrying.", "Check simulated assignment"],
   offline: ["The assistant connection failed. Keep the assigned number.", "Retry assistant setup"],
@@ -19,7 +20,7 @@ const touch = { minHeight: 44, whiteSpace: "normal" } as const;
 export default function PhonePreview() {
   const [s, send] = useReducer(advance, initial);
   const { phase } = s;
-  const issue = phase === "pending" || phase === "reconcile" || phase === "offline" ? issues[phase] : null;
+  const issue = phase === "uncertain" || phase === "pending" || phase === "reconcile" || phase === "offline" ? issues[phase] : null;
   const provider = providers[s.provider];
   const backup = providers[alternate(s.provider)];
   const done = phase === "passed";

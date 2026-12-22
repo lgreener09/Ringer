@@ -26,6 +26,7 @@ export const scenarios = {
   normal: "Successful setup",
   unavailable: "No local inventory, alternate approved",
   blocked: "No eligible provider",
+  uncertain: "Order sent, status unknown",
   pending: "Number approval pending",
   lost: "Number assigned, response lost",
   offline: "Assistant connection interrupted",
@@ -43,7 +44,8 @@ type State = {
   mode: keyof typeof modes;
   carrier: keyof typeof carriers;
   scenario: keyof typeof scenarios;
-  phase: "choose" | "alternate" | "blocked" | "pending" | "reconcile" | "offline" | "guide" | "test" | "failed" | "passed";
+  phase: "choose" | "alternate" | "blocked" | "uncertain" | "pending" | "reconcile" | "offline" | "guide" | "test" | "failed" | "passed";
+  requested?: Receipt;
   receipt?: Receipt;
   assistant?: Receipt & { greeting: string };
 };
@@ -67,7 +69,7 @@ function matches(provider: Provider, r?: Receipt) {
 }
 
 function connect(s: State): State {
-  if (!matches(s.provider, s.receipt)) return { ...s, assistant: undefined, phase: "reconcile" };
+  if ((s.requested && !matches(s.provider, s.requested)) || !matches(s.provider, s.receipt)) return { ...s, assistant: undefined, phase: "reconcile" };
   return { ...s, phase: "guide", assistant: { ...examples[s.provider] } };
 }
 
@@ -80,9 +82,10 @@ export function advance(s: State, a: Action): State {
     case "switch": {
       // Only confirmed empty inventory before an order allows an alternate.
       // A timeout, pending approval or existing line must never take this path.
-      if (s.phase !== "alternate" || s.scenario !== "unavailable" || s.receipt || s.assistant) return s;
+      if (s.phase !== "alternate" || s.scenario !== "unavailable" || s.requested || s.receipt || s.assistant) return s;
       const provider = alternate(s.provider);
-      return connect({ ...s, provider, receipt: assignment(provider) });
+      const requested = assignment(provider);
+      return connect({ ...s, provider, requested, receipt: { ...requested } });
     }
     case "mode": return s.phase === "choose" ? { ...s, mode: a.value } : s;
     case "carrier": return s.phase === "choose" ? { ...s, carrier: a.value } : s;
@@ -90,16 +93,25 @@ export function advance(s: State, a: Action): State {
     case "start": {
       if (s.phase !== "choose") return s;
       if (s.receipt) return connect(s);
+      if (s.requested) return s;
       if (s.scenario === "unavailable") return { ...s, phase: "alternate" };
       if (s.scenario === "blocked") return { ...s, phase: "blocked" };
-      if (s.scenario === "pending") return { ...s, phase: "pending" };
-      const assigned = { ...s, receipt: assignment(s.provider) };
+      const requested = assignment(s.provider);
+      if (s.scenario === "uncertain" || s.scenario === "pending")
+        return { ...s, requested, phase: s.scenario };
+      const assigned = { ...s, requested, receipt: { ...requested } };
       if (s.scenario === "lost") return { ...assigned, phase: "reconcile" };
       if (s.scenario === "offline") return { ...assigned, phase: "offline" };
       return connect(assigned);
     }
     case "recover":
-      if (s.phase === "pending" && !s.receipt) return connect({ ...s, receipt: assignment(s.provider) });
+      // Simulate a status read against the original request. Acknowledgement
+      // alone cannot supply an assigned number or unlock assistant setup.
+      if (s.phase === "uncertain" || s.phase === "pending") {
+        if (s.receipt || !s.requested || !matches(s.provider, s.requested)) return s;
+        if (s.phase === "uncertain") return { ...s, phase: "pending" };
+        return connect({ ...s, receipt: { ...s.requested } });
+      }
       if (s.phase === "reconcile" || s.phase === "offline") return connect(s);
       return s;
     case "change":
