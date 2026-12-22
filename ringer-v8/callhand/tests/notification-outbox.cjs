@@ -271,3 +271,14 @@ test("retry failures return a generic error without replaying work",async()=>{
     assert.deepEqual(work,failure==="outbox"?["outbox"]:["outbox","check"]);
   }
 });
+
+test("canceled or ambiguous provider replies never authorize another SMS",async()=>{
+  for(const [status,code] of [["canceled",30003],["failed",[30001]],["failed"," 30003"],["undelivered","3.0003e4"]]){
+    const f=fixture({status,code});await f.run();
+    assert.equal(f.writes[0].status,"exhausted");
+    assert.equal(f.writes[0].sid,"SM1");
+    assert.equal(f.calls.length,1);
+  }
+  const temporary=fixture({status:"failed",code:"30001"});await temporary.run();
+  assert.equal(temporary.writes[0].status,"pending");
+});

@@ -39,10 +39,18 @@ type VapiMessage = {
 };
 
 async function companyForCall(msg: VapiMessage): Promise<CompanyRow | null> {
-  const number = msg.phoneNumber?.number ?? msg.call?.phoneNumber?.number;
-  if (!number) return null;
+  const outer = msg.phoneNumber?.number;
+  const inner = msg.call?.phoneNumber?.number;
+  // Never choose between different shop lines in one event.
+  if (outer != null && inner != null && outer !== inner) return null;
+  const number = outer ?? inner;
+  if (typeof number !== "string" || !number || number.trim() !== number) return null;
   const { data, error } = await supabaseAdmin().from("companies").select("*").eq("ai_phone_number", number).maybeSingle();
   if (error || data === undefined || (data !== null && !data.id)) throw Error("Shop lookup unavailable");
+  if (data && (typeof data.id !== "string" || !data.id.trim() ||
+      (data.ai_phone_number !== undefined && data.ai_phone_number !== number))) {
+    throw Error("Shop routing mismatch");
+  }
   return (data as CompanyRow) ?? null;
 }
 

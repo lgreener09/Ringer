@@ -252,3 +252,22 @@ test("only an unchanged saved report for this shop, caller and call permits foll
     assert.equal(f.watch.finished,true);
   }
 });
+
+test("conflicting shop destinations cannot write call records or request follow-up",async()=>{
+  for(const number of ["other"," line ",42,{}]){
+    const f=reports();
+    assert.equal(await f.report({...short,call:{id:"call",phoneNumber:{number},customer:{number:caller}}}),404);
+    assert.deepEqual([f.row,f.watch,f.usage,f.followups],[{},{},[],[]]);
+  }
+  const f=reports();
+  assert.equal(await f.report({...short,call:{id:"call",phoneNumber:{number:"line"},customer:{number:caller}}}),200);
+  assert.equal(f.row.company_id,"fixture");
+});
+
+test("a lookup returning a different shop line cannot accept a report",async()=>{
+  for(const data of [{id:"foreign",ai_phone_number:"other"},{id:" "},{id:42}]){
+    const f=reports({routing:{data}});
+    assert.equal(await f.report(short,caller),503);
+    assert.deepEqual([f.row,f.watch,f.usage,f.followups],[{},{},[],[]]);
+  }
+});

@@ -112,7 +112,9 @@ async function deliver(item: Alert) {
     if (msg.status === "delivered") return { ...skipped, status: "delivered", sid: msg.sid };
     if (["failed","undelivered","canceled"].includes(msg.status)) {
       // Never repeat a blocked or filtered message. Retry only known temporary failures.
-      if ([30001,30003].includes(Number(msg.errorCode))) return retry(item, msg.status);
+      const code: unknown = msg.errorCode;
+      if (msg.status !== "canceled" && (code === 30001 || code === 30003 ||
+          code === "30001" || code === "30003")) return retry(item, msg.status);
       return { ...unknown, sid: msg.sid, status: "exhausted", last_error: msg.status };
     }
     return age >= 3600_000 ? { ...unknown, sid: msg.sid }
