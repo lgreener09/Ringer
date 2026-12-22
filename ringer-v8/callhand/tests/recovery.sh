@@ -174,7 +174,22 @@ echo 'Archive collision preserved the original and unrelated key rejected.'
 test "$(stat -c %a "$archive")" = 600
 head -c 100 "$archive" > "$tmp/truncated"
 if age -d -i "$tmp/key" "$tmp/truncated" >/dev/null 2>&1; then exit 1; fi
-age -d -i "$tmp/key" "$archive" > "$tmp/app.dump"
+# Rehearse loss of the working copy using only disposable local files.
+# This does not exercise AWS APIs. Keep a separate version and compare bytes
+# against the original checksum before decrypting the recovered copy.
+mkdir "$tmp/versions"
+sha256sum "$archive" | cut -d ' ' -f1 > "$tmp/digest"
+cp "$archive" "$tmp/versions/v1.age"
+head -c 100 "$archive" > "$tmp/versions/v2.age"
+rm "$archive" "$tmp/original.age"
+verify_copy() {
+  test "$(sha256sum "$1" | cut -d ' ' -f1)" = "$(cat "$tmp/digest")"
+}
+if verify_copy "$tmp/versions/v2.age"; then exit 1; fi
+cp "$tmp/versions/v1.age" "$tmp/recovered.age"
+verify_copy "$tmp/recovered.age"
+age -d -i "$tmp/key" "$tmp/recovered.age" > "$tmp/app.dump"
+echo 'Rejected damaged latest copy and recovered earlier encrypted version locally.'
 createdb appcheck
 # Restore synthetic external identities first. The application export excludes auth.
 pg_dump --schema=auth -Fc restored > "$tmp/auth-fixture.dump"
