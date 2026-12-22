@@ -87,8 +87,9 @@ export async function assignWorker(fd: FormData) {
   const workerId = str(fd, "worker_id") || null;
   const supabase = await supabaseServer();
   if (workerId) {
-    const { data: worker } = await supabase.from("workers").select("id").eq("id", workerId)
+    const { data: worker, error: workerError } = await supabase.from("workers").select("id").eq("id", workerId)
       .eq("company_id", ctx.company.id).eq("active", true).maybeSingle();
+    if (workerError) redirect(back + "?error=Could not verify crew assignment. Please retry.");
     if (!worker) redirect(back + "?error=Choose an active member of your crew.");
   }
   const saved = await supabase.from("jobs").update({ worker_id: workerId }).eq("id", id)
