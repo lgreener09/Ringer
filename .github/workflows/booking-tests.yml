@@ -41,7 +41,17 @@ jobs:
         run: bash tests/recovery.sh
       - name: Report dependency advisories
         continue-on-error: true
-        run: npm audit
+        run: |
+          mkdir -p "$RUNNER_TEMP/postcss-check"
+          cp package.json package-lock.json "$RUNNER_TEMP/postcss-check/"
+          (
+            cd "$RUNNER_TEMP/postcss-check"
+            npm pkg set 'overrides.next.postcss=^8.5.23'
+            npm install --ignore-scripts --package-lock-only --no-fund
+            node -e 'console.log("Candidate package",JSON.stringify(require("./package-lock.json").packages["node_modules/postcss"]))'
+            npm audit
+          )
+          npm audit
       - name: Verify production compilation without deploying
         env:
           NEXT_TELEMETRY_DISABLED: '1'
