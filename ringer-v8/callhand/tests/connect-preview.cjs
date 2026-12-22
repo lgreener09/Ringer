@@ -125,7 +125,7 @@ test("connect operations fit six widths with active, failed and stale routes",{s
   const active=attempt(newDesk(),0);
   const down=attempt(probe(active,"telnyx",false),1,"blocked");
   const held=operate(down,{type:"verify",number:down.lines[1].number,scenario:"delay"});
-  const states=[active,held,probe(down,"telnyx",true),operate(toggle(down,0),{type:"advance"})];
+  const states=[screen(screen(active).click("Simulate dropped call")).click("Mark reviewed"),held,probe(down,"telnyx",true),operate(toggle(down,0),{type:"advance"})];
   const views=states.map(s=>screen(s).html).join("");
   const srcdoc=("<!doctype html><style>"+fs.readFileSync("src/app/globals.css","utf8")+"</style><main class='content'>"+views+"</main>").replaceAll("&","&amp;").replaceAll('"',"&quot;");
   const widths=[320,375,390,430,768,1280];
@@ -289,4 +289,63 @@ test("line controls explain the second check and clear only the recovered outage
   s=screen(s).click("Simulate healthy check");
   assert.doesNotMatch(screen(s).html,/Outage open/);
   assert.equal(route(s,s.lines[0]),"Connected");
+});
+
+const {followUps}=model;
+const review=(s,row,reviewed=true)=>operate(s,{type:"review",row,reviewed});
+
+test("a simulated dropped call is billed once and can be reviewed and reopened without outreach",()=>{
+  let s=screen(newDesk()).click("Simulate dropped call");
+  const [first]=followUps(s);
+  assert.equal(first.outcome,"Interrupted");
+  assert.equal(totals(s).usage,3);
+  assert.equal(attempt(s,0,first.id),s);
+  const cost=totals(s);
+  s=screen(s).click("Mark reviewed");
+  assert.match(screen(s).html,/0 awaiting review · 1 reviewed/);
+  assert.equal(followUps(s).length,0);
+  assert.equal(review(s,first,false),s);
+  assert.equal(attempt(s,0,first.id),s);
+  s=screen(s).click("Reopen");
+  assert.deepEqual(followUps(s),[first]);
+  assert.deepEqual(totals(s),cost);
+  assert.doesNotMatch(screen(s).html,/tel:|sms:|mailto:|<form/);
+});
+
+test("outstanding calls survive line recovery and rolling history limits in oldest-first order",()=>{
+  let s=attempt(probe(newDesk(),"twilio",false),0,"oldest");
+  s=operate(probe(s,"twilio",true),{type:"minute"});
+  s=attempt(s,0,"waiting");
+  s=probe(s,"twilio",true);
+  assert.equal(totals(s).usage,0);
+  for(let i=0;i<6;i++) s=attempt(s,0,"ok-"+i);
+  assert.deepEqual(followUps(s).map(r=>r.id),["oldest","waiting"]);
+  assert.match(screen(s).html,/oldest · 1 min ago/);
+  assert.equal(review(s,history(s)[0]),s);
+  assert.equal(followUps(operate(s,{type:"reset"})).length,0);
+});
+
+test("provider, shop and snapshot isolate follow-up actions even when IDs repeat",()=>{
+  let s=operate(newDesk(),{type:"advance"});
+  s=attempt(attempt(s,0),1);
+  const [a,b]=followUps(s);
+  assert.equal(a.id,b.id);
+  assert.notEqual(a.provider,b.provider);
+  const foreign={...s,shop:"Other demo"};
+  assert.deepEqual(followUps(foreign),[]);
+  assert.equal(review(foreign,a),foreign);
+  const updated=review(s,a);
+  assert.deepEqual(followUps(updated),[b]);
+  assert.deepEqual(followUps(updated,true).map(r=>r.provider),[a.provider]);
+  const reset=attempt(operate(newDesk(),{type:"advance"}),0);
+  assert.equal(review(reset,a),reset);
+});
+
+test("paused and unconfirmed assignments stay unbilled and ambiguous destinations create no task",()=>{
+  let s=attempt(toggle(newDesk(),0),0);
+  s=attempt(operate(s,{type:"verify",number:s.lines[1].number,scenario:"mismatch"}),1);
+  assert.deepEqual(followUps(s).map(r=>r.outcome),["Paused","Verify assignment"]);
+  assert.equal(totals(s).usage,0);
+  const bad={...s,lines:[...s.lines,s.lines[0]]};
+  assert.equal(attempt(bad,0,"ambiguous"),bad);
 });

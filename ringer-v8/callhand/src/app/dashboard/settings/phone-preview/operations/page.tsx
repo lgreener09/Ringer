@@ -1,7 +1,7 @@
 "use client";
 
 import { useReducer } from "react";
-import { directory, health, history, newDesk, operate, route, sampleRates, totals } from "@/lib/connect-preview";
+import { directory, followUps, health, history, newDesk, operate, route, sampleRates, totals } from "@/lib/connect-preview";
 import { providers } from "@/lib/phone-rehearsal";
 
 const money = (cents: number) => "$" + (cents / 100).toFixed(2);
@@ -12,6 +12,19 @@ export default function Operations() {
   const lines = directory(desk);
   const rows = history(desk);
   const cost = totals(desk);
+  const open = followUps(desk);
+  const reviewed = followUps(desk, true);
+  function task(row: (typeof open)[number]) {
+    const label = row.reviewed ? "Reopen" : "Mark reviewed";
+    return <div className="spread" key={row.provider + row.id} style={{ paddingBlock: 8, flexWrap: "wrap", gap: 8 }}>
+      <div>
+        <strong>{providers[row.provider]} · {row.outcome}</strong>
+        <div className="muted">{row.id} · {desk.minute - row.minute} min ago</div>
+      </div>
+      <button className="btn secondary" style={touch} aria-label={label + " " + providers[row.provider] + " " + row.id}
+        onClick={()=>send({type:"review",row,reviewed:!row.reviewed})}>{label}</button>
+    </div>;
+  }
   return (
     <main className="stack-lg" style={{ maxWidth: 820, overflowWrap: "anywhere" }}>
       <a href="/dashboard/settings/phone-preview">← Phone setup preview</a>
@@ -66,11 +79,24 @@ export default function Operations() {
                 <button className="btn" style={touch} onClick={()=>send({type:"attempt",event:{
                   provider,number:line.number,seconds:150,id:"demo-"+desk.entries.length
                 }})}>Test 2 min 30 sec</button>
+                {route(desk,line)==="Connected" && <button className="btn secondary" style={touch} onClick={()=>send({type:"attempt",interrupted:true,event:{
+                  provider,number:line.number,seconds:30,id:"demo-"+desk.entries.length
+                }})}>Simulate dropped call</button>}
                 <button className="btn secondary" style={touch} onClick={()=>send({type:"toggle",number:line.number})}>{line.enabled?"Pause line":"Resume line"}</button>
               </div>
             </section>;
           })}
         </div>
+      </section>
+      <section className="card stack">
+        <h2>Missed and interrupted calls</h2>
+        <p role="status">{open.length} awaiting review · {reviewed.length} reviewed</p>
+        <p className="muted">Oldest first. Only simulated attempts that reach this preview appear here. Reviewing a call does not contact anyone.</p>
+        {open.length ? open.map(task) : <p>No calls awaiting review.</p>}
+        {reviewed.length > 0 && <details>
+          <summary style={{ minHeight: 44, cursor: "pointer" }}>Reviewed calls ({reviewed.length})</summary>
+          {reviewed.map(task)}
+        </details>}
       </section>
       <section className="card stack">
         <h2>Sample monthly costs</h2>
@@ -79,7 +105,7 @@ export default function Operations() {
           <div className="spread"><span>Usage · {cost.minutes} billed min</span><strong>{money(cost.usage)}</strong></div>
           <div className="spread"><strong>Estimated total</strong><strong>{money(cost.total)} CAD</strong></div>
         </div>
-        <p className="muted">Illustrative rates only. Each connected call rounds up to a full minute. Paused lines retain rental fees. Excludes AI, messaging and taxes.</p>
+        <p className="muted">Illustrative rates only. Each connected call, including a dropped call, rounds up to a full minute. Paused lines retain rental fees. Excludes AI, messaging and taxes.</p>
       </section>
       <section className="card stack">
         <h2>Recent tests</h2>

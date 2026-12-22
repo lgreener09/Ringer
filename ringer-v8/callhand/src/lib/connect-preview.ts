@@ -6,7 +6,7 @@ type Provider = keyof typeof providers;
 type Line = { number: string; provider: Provider; shop: string; assistant: string; enabled: boolean; assignment: Finding };
 type Probe = { minute: number; up: boolean };
 type Attempt = { id: string; number: string; provider: Provider; seconds: number };
-type Entry = Attempt & { shop: string; minute: number; outcome: string; minutes: number; cents: number };
+type Entry = Attempt & { shop: string; minute: number; outcome: string; reviewed: boolean; minutes: number; cents: number };
 export type Desk = {
   shop: string;
   minute: number;
@@ -64,6 +64,12 @@ export function history(s: Desk) {
   return s.entries.filter(entry => entry.shop === s.shop);
 }
 
+// History is newest first. Keep every outstanding attempt visible even after
+// it leaves Recent tests. No automatic retry or customer contact.
+export function followUps(s: Desk, reviewed = false) {
+  return history(s).filter(row => row.outcome !== "Connected" && row.reviewed === reviewed).reverse();
+}
+
 export function totals(s: Desk) {
   const rows = history(s);
   const fixed = directory(s).reduce((sum, line) => sum + sampleRates[line.provider].line, 0);
@@ -98,7 +104,8 @@ type Action =
   | {type: "probe"; provider: Provider; up: boolean}
   | {type: "advance" | "minute"}
   | {type: "toggle"; number: string}
-  | {type: "attempt"; event: Attempt}
+  | {type: "attempt"; event: Attempt; interrupted?: boolean}
+  | {type: "review"; row: Entry; reviewed: boolean}
   | {type: "reset"};
 
 export function operate(s: Desk, a: Action): Desk {
@@ -128,14 +135,22 @@ export function operate(s: Desk, a: Action): Desk {
       if (s.lines.filter(l => l.number === a.number).length !== 1) return s;
       return { ...s, lines: s.lines.map(l => l.shop === s.shop && l.number === a.number
         ? { ...l, enabled: !l.enabled } : l) };
+    case "review": {
+      // Use the displayed entry snapshot so stale clicks cannot change a new
+      // attempt after reset, even if the demo reuses the same identifier.
+      if (!s.entries.includes(a.row) || a.row.shop !== s.shop || a.row.outcome === "Connected" ||
+          a.row.reviewed === a.reviewed || typeof a.reviewed !== "boolean") return s;
+      return { ...s, entries: s.entries.map(row => row === a.row ? { ...row, reviewed: a.reviewed } : row) };
+    }
     case "attempt": {
       const e = a.event;
       if (!e.id.trim() || !Number.isSafeInteger(e.seconds) || e.seconds <= 0 || e.seconds > 3600 ||
           s.entries.some(row => row.shop === s.shop && row.provider === e.provider && row.id === e.id)) return s;
-      const outcome = route(s,e);
-      if (outcome === "Unverified route") return s;
-      const minutes = outcome === "Connected" ? Math.ceil(e.seconds / 60) : 0;
-      const entry = { ...e, shop: s.shop, minute: s.minute, outcome, minutes, cents: minutes * sampleRates[e.provider].minute };
+      const result = route(s,e);
+      if (result === "Unverified route") return s;
+      const outcome = result === "Connected" && a.interrupted === true ? "Interrupted" : result;
+      const minutes = result === "Connected" ? Math.ceil(e.seconds / 60) : 0;
+      const entry = { ...e, shop: s.shop, minute: s.minute, outcome, reviewed: false, minutes, cents: minutes * sampleRates[e.provider].minute };
       return { ...s, entries: [entry, ...s.entries] };
     }
   }
