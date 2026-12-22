@@ -17,13 +17,15 @@ const EMPTY: Record<JobTab, string> = {
   done: "Finished and cancelled jobs will show up here.",
 };
 
-export default async function Jobs({ searchParams }: { searchParams: Promise<{ tab?: string; q?: string }> }) {
+export default async function Jobs({ searchParams }: { searchParams: Promise<{ tab?: string | string[]; q?: string | string[] }> }) {
   const sp = await searchParams;
   const tab = (TABS.find((t) => t.id === sp.tab)?.id ?? "open") as JobTab;
   const ctx = await getCtx();
-  const jobs = await listJobs(ctx, tab, sp.q);
+  const ambiguous = Array.isArray(sp.q) || Array.isArray(sp.tab);
+  const query = typeof sp.q === "string" ? sp.q : "";
+  const jobs = ambiguous ? null : await listJobs(ctx, tab, query).catch(() => null);
   const pack = getTradePack(ctx.company.trade_pack);
-  const qs = (t: string) => `/dashboard/jobs?tab=${t}${sp.q ? `&q=${encodeURIComponent(sp.q)}` : ""}`;
+  const qs = (t: string) => `/dashboard/jobs?tab=${t}${query ? `&q=${encodeURIComponent(query)}` : ""}`;
 
   return (
     <div>
@@ -36,15 +38,23 @@ export default async function Jobs({ searchParams }: { searchParams: Promise<{ t
       <form className="search" role="search">
         <input type="hidden" name="tab" value={tab} />
         <label htmlFor="job-q" style={{ position: "absolute", left: -10000 }}>Search jobs</label>
-        <input id="job-q" name="q" defaultValue={sp.q ?? ""} placeholder="Search by problem or address" />
+        <input id="job-q" name="q" defaultValue={query} placeholder="Search by problem or address" />
         <button className="btn secondary" type="submit">Search</button>
       </form>
 
       <div className="list">
-        {jobs.length ? (
+        {jobs === null ? (
+          <div role="alert" className="alert-box err row" style={{ flexWrap: "wrap" }}>
+            <span>{ambiguous ? "Multiple filters received. Select one tab and search again."
+              : "Jobs unavailable. Check the schedule before creating another booking."}</span>
+            <a className="btn secondary" style={{ minHeight: 44 }} href={ambiguous ? "/dashboard/jobs" : qs(tab)}>
+              {ambiguous ? "Reset filters" : "Retry jobs"}
+            </a>
+          </div>
+        ) : jobs.length ? (
           jobs.map((j) => <JobItem key={j.id} job={j} tz={ctx.company.timezone} pack={pack} />)
         ) : (
-          <Empty title={sp.q ? "No matches" : "Nothing here"}>{sp.q ? "Try a different search." : EMPTY[tab]}</Empty>
+          <Empty title={query ? "No matches" : "Nothing here"}>{query ? "Try a different search." : EMPTY[tab]}</Empty>
         )}
       </div>
     </div>

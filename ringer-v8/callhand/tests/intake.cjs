@@ -17,7 +17,7 @@ function fixture(overrides = {}) {
     let row;
     return {
       select(){return this}, eq(k,v){filters[k]=v;return this}, order(){return this}, limit(){return this},
-      insert(v){row=v;return this}, upsert(){return {}},
+      insert(v){row=v;return this}, upsert(values){if(table==="calls" && overrides.linkWrite)return overrides.linkWrite(values);return {}},
       async maybeSingle(){
         if(table !== "jobs") return {data:null};
         assert.ok(filters.company_id && filters.id && filters.source === "call");
@@ -415,4 +415,15 @@ test("conflicting caller IDs require an explicit callback before saving a routin
     await runTool({},"manage_visit",{},msg);
   }
   assert.deepEqual(seen,[undefined,undefined,undefined]);
+});
+
+test("an interrupted call link keeps the emergency outcome and a replay repairs only the link",async()=>{
+  const links=[];
+  const {book,jobs}=fixture({linkWrite:v=>{links.push(v);if(links.length===1)throw Error("offline");return {}}});
+  assert.match(await book(),/recorded your emergency request/i);
+  assert.match(await book(),/recorded your emergency request/i);
+  assert.equal(jobs.size,1);
+  assert.equal(links.length,2);
+  assert.equal(links[0].job_id,links[1].job_id);
+  assert.equal(Object.hasOwn(links[1],"from_number"),false);
 });

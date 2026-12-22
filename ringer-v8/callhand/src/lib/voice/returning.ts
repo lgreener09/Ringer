@@ -153,6 +153,12 @@ export async function manageVisit(company: CompanyRow, args: Args, caller: strin
     return { question, receipts, prompt: `No change yet. Ask exactly: "${question}" Wait for yes. Internal only: slot=${target} move-ref=${receipts[0]}` };
   }
   if (args.action === "options") {
+    if (args.day != null && (typeof args.day !== "string" || !args.day.trim()))
+      return "Clarify which day to check. No change.";
+    if (args.period != null && !["morning", "afternoon"].includes(args.period))
+      return "Clarify AM or PM. No change.";
+    if (args.direction != null && !["earlier", "later", "any"].includes(args.direction))
+      return "Clarify whether the caller wants earlier or later. No change.";
     const day = args.day === "same_day"
       ? shopCalendar(company.timezone, new Date(start)).days[0].key : args.day;
     const first = !day || day === "today" ? 0 : day === "tomorrow" ? 1

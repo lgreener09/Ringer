@@ -186,23 +186,29 @@ export async function POST(req: Request) {
         ? msg.durationSeconds : null;
       const reason = typeof msg.endedReason === "string" ? msg.endedReason.trim() : "";
       const caller = reportCaller(msg);
-      const { error: callError } = await supabaseAdmin()
-        .from("calls")
-        .upsert(
-          {
-            company_id: company.id,
-            vapi_call_id: msg.call?.id ?? null,
-            // Sparse retries must not clear the fields used by call_review.
-            ...(caller ? { from_number: caller } : {}),
-            ...(summary ? { summary } : {}),
-            ...(transcript ? { transcript } : {}),
-            ...(recording ? { recording_url: recording } : {}),
-            ...(reason ? { ended_reason: reason } : {}),
-            ...(duration !== null ? { duration_seconds: Math.round(duration) } : {}),
-          },
-          { onConflict: "vapi_call_id" },
-        );
-      if (callError || !(await observe(company,msg,"finish"))) {
+      let persisted = false;
+      try {
+        const saved = await supabaseAdmin()
+          .from("calls")
+          .upsert(
+            {
+              company_id: company.id,
+              vapi_call_id: msg.call?.id ?? null,
+              // Sparse retries must not clear the fields used by call_review.
+              ...(caller ? { from_number: caller } : {}),
+              ...(summary ? { summary } : {}),
+              ...(transcript ? { transcript } : {}),
+              ...(recording ? { recording_url: recording } : {}),
+              ...(reason ? { ended_reason: reason } : {}),
+              ...(duration !== null ? { duration_seconds: Math.round(duration) } : {}),
+            },
+            { onConflict: "vapi_call_id" },
+          );
+        persisted = !!saved && !saved.error;
+      } catch {
+        // Retry the report without marking the watch finished or contacting the caller.
+      }
+      if (!persisted || !(await observe(company,msg,"finish"))) {
         console.error("Call report persistence incomplete", company.id);
         return NextResponse.json({error:"report unavailable"},{status:503});
       }
@@ -404,13 +410,18 @@ async function runTool(company: CompanyRow, name: string, args: Record<string, s
     const { jobId, jobTypeLabel, start } = resultJob;
 
     if (msg.call?.id) {
-      const { error: callError } = await supabaseAdmin()
-        .from("calls")
-        .upsert(
-          { company_id: company.id, vapi_call_id: msg.call.id, from_number: callerNumber, job_id: jobId },
+      // The job is already durable. A dropped link response must not undo
+      // its spoken outcome or clear the caller on an identity-free replay.
+      try {
+        const linked = await supabaseAdmin().from("calls").upsert(
+          { company_id: company.id, vapi_call_id: msg.call.id, job_id: jobId,
+            ...(callerNumber ? { from_number: callerNumber } : {}) },
           { onConflict: "vapi_call_id" },
         );
-      if (callError) console.error("Saved job needs call reconciliation",company.id,jobId);
+        if (!linked || linked.error) throw Error("Call link unavailable");
+      } catch {
+        console.error("Saved job needs call reconciliation",company.id,jobId);
+      }
     }
     if (args.urgency === "emergency") {
       const outcome = company.is_demo

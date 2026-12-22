@@ -514,3 +514,14 @@ test("invalid day or period corrections never widen a booking search",async()=>{
   for(const period of ["evening","am",["morning"]])assert.match(await ask(undefined,"tomorrow",period),/Clarify/);
   assert.equal(searches.length,0);
 });
+
+test("malformed rescheduling preferences cannot silently expand an appointment search",async()=>{
+  let searches=0;
+  const {call,job}=fixture({get slots(){searches++;return []}});
+  const before={...job};
+  for(const invalid of [{day:" "},{day:false},{period:"evening"},{direction:"earliest"},{direction:["later"]}]){
+    assert.match(await call({action:"options",...invalid}),/Clarify.*No change/);
+  }
+  assert.equal(searches,0);
+  assert.deepEqual(job,before);
+});

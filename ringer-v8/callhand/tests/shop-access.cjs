@@ -338,3 +338,27 @@ test("overview outages keep independent emergency warnings and call review visib
     assert.doesNotMatch(html,/private|0 open emergencies/);
   }
 });
+
+test("jobs outage preserves the tab and encoded search without showing a false empty state",async()=>{
+  const requests=[];
+  const blank=()=>null;
+  const Page=component("dashboard/jobs/page",{
+    "next/link":{default:"a"},
+    "@/lib/dashboard/data":{getCtx:async()=>({company:{}}),listJobs:async(_,tab,q)=>{
+      requests.push([tab,q]);throw Error("internal failure")
+    }},
+    "@/lib/trade-packs":{getTradePack:()=>({})},
+    "../ui":{Empty:()=>"empty state",Icon:blank,PageHead:blank,Tabs:blank}
+  });
+  const render=async params=>renderToStaticMarkup(await Page({searchParams:Promise.resolve(params)}));
+  const html=await render({tab:"today",q:"tap & drain"});
+  assert.match(html,/Jobs unavailable/);
+  assert.match(html,/today&amp;q=tap%20%26%20drain/);
+  assert.doesNotMatch(html,/internal failure|empty state/);
+  for(const sp of [{tab:["today","done"]},{q:["one","two"]}]){
+    const view=await render(sp);
+    assert.match(view,/Reset filters/);
+    assert.doesNotMatch(view,/empty state/);
+  }
+  assert.deepEqual(requests,[["today","tap & drain"]]);
+});

@@ -25,6 +25,7 @@ function reports({watchError = false, linked = false, routing, link, unavailable
         return link ?? {data:{...row,job_id:linked ? "linked" : null}};
       },
       upsert(values){
+        if(table==="calls" && unavailable==="report-write") throw Error("private");
         if(table === "call_watch"){Object.assign(watch,values);return {error:watchError};}
         assert.equal(table,"calls");
         Object.assign(row,values);
@@ -270,4 +271,10 @@ test("a lookup returning a different shop line cannot accept a report",async()=>
     assert.equal(await f.report(short,caller),503);
     assert.deepEqual([f.row,f.watch,f.usage,f.followups],[{},{},[],[]]);
   }
+});
+
+test("an interrupted report write requests retry without claiming completion",async()=>{
+  const f=reports({unavailable:"report-write"});
+  assert.equal(await f.report(short,caller),503);
+  assert.deepEqual([f.watch,f.row,f.followups,f.usage],[{},{},[],[]]);
 });
