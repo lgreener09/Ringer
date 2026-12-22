@@ -38,13 +38,24 @@ export const carriers = {
   telus: "TELUS mobile",
 };
 
+// Synthetic signup only. No user input, real consent or account creation.
+const sampleBusiness = {
+  name: demo.shop, trade: "plumbing", phone: "+14165550100", termsRecorded: true,
+};
+type Profile = typeof sampleBusiness;
+function complete(profile: Profile | undefined) {
+  return profile?.name === demo.shop && profile.trade === sampleBusiness.trade &&
+    profile.phone === sampleBusiness.phone && profile.termsRecorded === true;
+}
+
 type Receipt = { provider: Provider; shop: string; line: string };
 type State = {
   provider: Provider;
   mode: keyof typeof modes;
   carrier: keyof typeof carriers;
   scenario: keyof typeof scenarios;
-  phase: "choose" | "alternate" | "blocked" | "uncertain" | "pending" | "reconcile" | "offline" | "guide" | "test" | "failed" | "passed";
+  profile?: Profile;
+  phase: "signup" | "choose" | "alternate" | "blocked" | "uncertain" | "pending" | "reconcile" | "offline" | "guide" | "test" | "failed" | "passed";
   requested?: Receipt;
   receipt?: Receipt;
   assistant?: Receipt & { greeting: string };
@@ -55,7 +66,7 @@ type Action =
   | { type: "mode"; value: State["mode"] }
   | { type: "carrier"; value: State["carrier"] }
   | { type: "scenario"; value: State["scenario"] }
-  | { type: "start" | "recover" | "change" | "continue" | "test" | "voicemail" | "reset" };
+  | { type: "signup" | "repair" | "register" | "start" | "recover" | "change" | "continue" | "test" | "voicemail" | "reset" };
 
 export const initial: State = { provider: "twilio", mode: "missed", carrier: "other", scenario: "normal", phase: "choose" };
 
@@ -73,9 +84,25 @@ function connect(s: State): State {
   return { ...s, phase: "guide", assistant: { ...examples[s.provider] } };
 }
 
+// Changing the route invalidates pickup until another test passes.
+export function demoActive(s: State) {
+  return s.phase === "passed" && complete(s.profile) && matches(s.provider, s.requested)
+    && matches(s.provider, s.receipt) && matches(s.provider, s.assistant)
+    && s.assistant?.greeting === demo.greeting;
+}
+
 export function advance(s: State, a: Action): State {
   switch (a.type) {
     case "reset": return initial;
+    case "signup":
+      if (s.phase !== "choose" || s.profile || s.requested || s.receipt || s.assistant) return s;
+      return { ...s, phase: "signup", profile: { ...sampleBusiness, phone: "" } };
+    case "repair":
+      return s.phase === "signup" && s.profile && !s.profile.phone
+        ? { ...s, profile: { ...s.profile, phone: sampleBusiness.phone } } : s;
+    case "register":
+      if (s.phase !== "signup" || !complete(s.profile) || s.requested || s.receipt || s.assistant) return s;
+      return advance({ ...s, phase: "choose" }, { type: "start" });
     case "provider":
       return s.phase === "choose" && !s.receipt && Object.hasOwn(providers, a.value)
         ? { ...s, provider: a.value } : s;

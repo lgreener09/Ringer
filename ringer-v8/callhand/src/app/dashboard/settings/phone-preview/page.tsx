@@ -1,7 +1,7 @@
 "use client";
 
 import { useReducer } from "react";
-import { advance, initial, demo, modes, carriers, scenarios, providers, alternate } from "@/lib/phone-rehearsal";
+import { advance, demoActive, initial, demo, modes, carriers, scenarios, providers, alternate } from "@/lib/phone-rehearsal";
 
 const guidance = {
   other: "Ask your provider which forwarding rules your business line supports and how to restore its original routing.",
@@ -24,9 +24,10 @@ export default function PhonePreview() {
   const provider = providers[s.provider];
   const backup = providers[alternate(s.provider)];
   const done = phase === "passed";
-  const step = phase === "choose" ? 1 : issue || phase === "alternate" || phase === "blocked" ? 2 : phase === "guide" ? 3 : 4;
-  const title = ["Choose how calls arrive", "Connect the demo line", "Review the route", "Check the greeting"][step - 1];
-  const action = (type: "switch" | "start" | "recover" | "change" | "continue" | "test" | "voicemail" | "reset", label: string, secondary = false) =>
+  const active = demoActive(s);
+  const step = phase === "signup" || phase === "choose" ? 1 : issue || phase === "alternate" || phase === "blocked" ? 2 : phase === "guide" ? 3 : 4;
+  const title = phase === "signup" ? "Review demo signup" : ["Choose how calls arrive", "Connect the demo line", "Review the route", "Check the greeting"][step - 1];
+  const action = (type: "signup" | "register" | "repair" | "switch" | "start" | "recover" | "change" | "continue" | "test" | "voicemail" | "reset", label: string, secondary = false) =>
     <button type="button" style={touch} className={secondary ? "btn secondary" : "btn"} onClick={() => send({ type })}>{label}</button>;
   return (
     <div className="stack-lg" style={{ maxWidth: 640, overflowWrap: "anywhere" }}>
@@ -43,7 +44,17 @@ export default function PhonePreview() {
           {phase === "blocked" && <p>No provider is eligible in this simulation. Keep your existing line and wait for approval.</p>}
           {phase === "failed" && <p className="alert-box err">The demo call did not reach the expected assistant. Check the destination and voicemail rules before retrying.</p>}
         </div>
-        {phase === "choose" ? <>
+        {phase === "signup" ? <>
+          <p><strong>{s.profile?.name}</strong><br/>Plumbing · {provider} · {modes[s.mode]}</p>
+          <p>This example uses fictional details and simulated terms acceptance. No account will be created.</p>
+          {s.profile?.phone ? <>
+            <p role="status">Demo contact added · {s.profile.phone}</p>
+            {action("register", "Simulate signup and setup")}
+          </> : <>
+            <p role="status">Add the missing demo contact before requesting a line.</p>
+            {action("repair", "Use sample phone number")}
+          </>}
+        </> : phase === "choose" ? <>
           <label htmlFor="route">Answering preference</label>
           <select id="route" style={touch} value={s.mode} onChange={e => send({ type: "mode", value: e.target.value as keyof typeof modes })}>
             {Object.entries(modes).map(([key, label]) => <option key={key} value={key}>{label}</option>)}
@@ -64,6 +75,7 @@ export default function PhonePreview() {
               {Object.entries(scenarios).map(([key, label]) => <option key={key} value={key}>{label}</option>)}
             </select>
           </>}
+          {!s.receipt && action("signup", "Practise business signup")}
           <div>{action("start", s.receipt ? "Reuse demo line" : "Simulate " + provider + " and Vapi setup")}</div>
         </> : phase === "alternate" ? action("switch", "Simulate setup with " + backup)
           : phase === "blocked" ? <p className="muted">Reset the preview to try another scenario.</p>
@@ -82,6 +94,7 @@ export default function PhonePreview() {
             <div className="row">{action("test", "Simulate pickup")}{action("voicemail", "Simulate voicemail", true)}</div>
           </>}
           {phase === "failed" && action("continue", "Retry simulated test")}
+          {active && <p role="status"><strong>Demo receptionist active</strong><br/>{s.profile?.name} · {provider} · {modes[s.mode]}</p>}
           {done && <><blockquote>{s.assistant?.greeting}</blockquote><p>A real activation still requires a working line and an independent call from another phone to confirm the greeting and routing.</p></>}
           <div>{action("change", "Change routing", true)}</div>
         </>}

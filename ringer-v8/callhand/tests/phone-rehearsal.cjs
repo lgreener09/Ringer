@@ -130,6 +130,8 @@ test("phone preview fits six widths through setup, recovery and completion",{ski
   const states=[initial,step(step(initial,"scenario","uncertain"),"start"),{...ready,carrier:"rogers"},step(step(initial,"scenario","lost"),"start"),check,step(check,"voicemail"),step(check,"test")];
   const fallback=step(step(initial,"scenario","unavailable"),"start");
   states.push(fallback,step(fallback,"switch"),step(step(initial,"scenario","blocked"),"start"));
+  const signup=step(initial,"signup"), repaired=step(signup,"repair");
+  states.push(signup,repaired,step(step(step(repaired,"register"),"continue"),"test"));
   const views=states.map(s=>screen(s).html).join("");
   const srcdoc=("<!doctype html><style>"+fs.readFileSync("src/app/globals.css","utf8")+"</style><main class='content'>"+views+"</main>").replaceAll("&","&amp;").replaceAll('"',"&quot;");
   const widths=[320,375,390,430,768,1280];
@@ -211,3 +213,55 @@ for (const provider of ["twilio","telnyx"]) {
     assert.equal(step(approved,"recover"),approved);
   });
 }
+
+test("demo signup requires the sample business and contact before ordering",()=>{
+  const missing=screen(initial).click("Practise business signup");
+  assert.match(screen(missing).html,/missing demo contact/);
+  for(const event of ["start","register","switch","recover","test"])
+    assert.equal(step(missing,event),missing);
+  const valid=screen(missing).click("Use sample phone number");
+  for(const bad of [{name:"Foreign"},{phone:"invalid"},{trade:"other"},{termsRecorded:false}]){
+    const state={...valid,profile:{...valid.profile,...bad}};
+    assert.equal(step(state,"register"),state);
+  }
+  const setup=screen(valid).click("Simulate signup and setup");
+  assert.equal(setup.phase,"guide");
+  assert.equal(step(setup,"register"),setup);
+  assert.equal(step(setup,"reset"),initial);
+  assert.equal(model.demoActive(step(step(ready,"continue"),"test")),false);
+});
+
+for(const provider of ["twilio","telnyx"]){
+  test(provider+" signup waits for approval, correct pickup and a new test after edits",()=>{
+    let s=step(step(initial,"provider",provider),"scenario","uncertain");
+    for(const event of ["signup","repair","register","recover","recover","continue","voicemail"]){
+      s=step(s,event);
+      assert.equal(model.demoActive(s),false);
+    }
+    assert.equal(s.phase,"failed");
+    const passed=step(step(s,"continue"),"test");
+    assert.equal(model.demoActive(passed),true);
+    assert.match(screen(passed).html,/Demo receptionist active/);
+    for(const key of ["requested","receipt","assistant"])
+      assert.equal(model.demoActive({...passed,[key]:{...passed[key],shop:"Other"}}),false);
+    const edited=step(step(passed,"change"),"mode","direct");
+    assert.equal(model.demoActive(edited),false);
+    const next=step(edited,"start");
+    assert.equal(next.receipt,passed.receipt);
+    assert.equal(model.demoActive(step(step(next,"continue"),"test")),true);
+  });
+}
+
+test("signup handles blocked inventory and explicit fallback without losing the profile",()=>{
+  const register=scenario=>step(step(step(step(initial,"scenario",scenario),"signup"),"repair"),"register");
+  const blocked=register("blocked");
+  assert.equal(blocked.phase,"blocked");
+  assert.equal(blocked.requested,undefined);
+  assert.equal(step(blocked,"switch"),blocked);
+  const offered=register("unavailable");
+  assert.equal(offered.requested,undefined);
+  const setup=step(offered,"switch");
+  assert.equal(setup.provider,"telnyx");
+  assert.equal(setup.profile,offered.profile);
+  assert.equal(model.demoActive(step(step(setup,"continue"),"test")),true);
+});
