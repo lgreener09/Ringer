@@ -282,3 +282,12 @@ test("canceled or ambiguous provider replies never authorize another SMS",async(
   const temporary=fixture({status:"failed",code:"30001"});await temporary.run();
   assert.equal(temporary.writes[0].status,"pending");
 });
+
+test("an ambiguous SMTP receipt requires manual verification instead of a blind retry",async()=>{
+  const err=Object.assign(Error(),{name:"UnconfirmedAlertReceipt"});
+  const f=fixture({item:{kind:"escalation"},err});
+  await f.run();
+  assert.equal(f.writes[0].status,"unknown");
+  assert.equal(f.writes[0].last_error,"verify_manually");
+  assert.equal(f.mail.length,1);
+});

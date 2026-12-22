@@ -306,6 +306,14 @@ function setupSteps(c: Company, calls: Call[] | null, workers: WorkerRef[] | nul
     label: email === null ? "Email status unavailable. Check your inbox" : "Receive your first email thread",
     done: email === true, href: email === null ? "/dashboard/inbox" : "/dashboard/settings#email",
   });
+  // Match emergency routing precedence. A configured number does not prove delivery.
+  const oncall = c.oncall_phone?.trim();
+  const contact = oncall || c.owner_phone?.trim();
+  steps.push({
+    label: "Add an emergency contact number",
+    done: /^\+1[2-9]\d{2}[2-9]\d{6}$/.test(contact ?? "") && contact !== c.ai_phone_number?.trim(),
+    href: oncall ? "/dashboard/settings#oncall" : "/dashboard/settings#owner",
+  });
   return steps;
 }
 

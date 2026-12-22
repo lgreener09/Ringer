@@ -138,7 +138,7 @@ test("starter setup skips unavailable email and crew features without an extra q
   const email=await emailSetup({company});
   assert.deepEqual(requests,[]);
   const steps=setupSteps(company,[],[],email);
-  assert.equal(steps.length,4);
+  assert.equal(steps.length,5);
   assert.ok(!steps.some(s=>/crew|email/i.test(s.label)));
 });
 test("a partial call record does not verify forwarding and a missing number keeps the setup step open",()=>{
@@ -361,4 +361,18 @@ test("jobs outage preserves the tab and encoded search without showing a false e
     assert.doesNotMatch(view,/empty state/);
   }
   assert.deepEqual(requests,[["today","tap & drain"]]);
+});
+
+test("emergency contact setup follows dispatch priority and rejects the shop's AI line",()=>{
+  const {company,setupSteps}=setupFixture();
+  const step=(oncall_phone,owner_phone)=>setupSteps({...company,oncall_phone,owner_phone},[],[],false)
+    .find(s=>s.label==="Add an emergency contact number");
+  const owner="+14165550143";
+  assert.equal(step(null,null).done,false);
+  assert.equal(step("  ",owner).done,true);
+  assert.equal(step("",null).href,"/dashboard/settings#owner");
+  assert.equal(step("bad",owner).done,false);
+  assert.equal(step("bad",owner).href,"/dashboard/settings#oncall");
+  assert.equal(step(company.ai_phone_number,owner).done,false);
+  assert.equal(step(" +14165550144 ",null).done,true);
 });

@@ -82,7 +82,10 @@ async function deliver(item: Alert) {
       try {
         await escalateEmergency(item.job_id);
         return { ...skipped, status: "emailed" };
-      } catch { return retry(item, "email_failed"); }
+      } catch (error) {
+        if (error instanceof Error && error.name === "UnconfirmedAlertReceipt") return unknown;
+        return retry(item, "email_failed");
+      }
     }
     if (age > 30 * 60_000 || (j.customer && j.customer.company_id !== item.company_id)
         || (j.worker && j.worker.company_id !== item.company_id)) return unknown;
