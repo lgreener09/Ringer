@@ -7,6 +7,11 @@ begin
    if has_function_privilege('anon',f,'execute') or not has_function_privilege('authenticated',f,'execute') then
      raise exception 'Unexpected grants on %',f;
    end if;
+   if not exists (
+     select from pg_catalog.pg_proc p
+     where p.oid=f::regprocedure and p.prosecdef
+       and 'search_path=pg_catalog, public, pg_temp'=any(p.proconfig)
+   ) then raise exception 'Unexpected execution context on %',f; end if;
  end loop;
  insert into auth.users(id) values(u),(other_user);
  perform set_config('request.jwt.claim.sub',u::text,true);
@@ -39,6 +44,10 @@ begin
  begin
    update public.jobs set summary='unauthorized' where id=booking;
    if found then raise exception 'Cross-shop booking edit allowed'; end if;
+ exception when insufficient_privilege then null; end;
+ begin
+   delete from public.jobs where id=booking;
+   if found then raise exception 'Cross-shop booking deletion allowed'; end if;
  exception when insufficient_privilege then null; end;
  reset role;
  if not exists(select from public.jobs where id=booking and summary='Fixture visit')

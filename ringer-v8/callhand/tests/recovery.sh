@@ -107,6 +107,23 @@ echo 'Synthetic restore, call isolation and emergency outbox checks passed.'
 # Test the exact public-schema export with a short-lived local age key.
 export BACKUP_DIR="$tmp/app-backups"
 mkdir "$BACKUP_DIR"
+# These cases must fail before opening any connection.
+for setting in "PGHOST=$tmp,other.invalid" "PGHOSTADDR=192.0.2.1" "PGSERVICE=other" "PGDATABASE=dbname=fixture"; do
+  if env "$setting" bash ops/backup.sh >"$tmp/out" 2>"$tmp/err"; then exit 1; fi
+  grep -q 'Require a single explicit backup target' "$tmp/err"
+  test ! -s "$tmp/out"
+  test -z "$(ls -A "$BACKUP_DIR")"
+done
+# Simulate a dump that emitted bytes before failing. The encryptor may still
+# exit successfully, so this also exercises pipefail and temporary cleanup.
+mkdir "$tmp/stubs"
+printf '%s\n' '#!/bin/sh' 'printf partial' 'exit 1' > "$tmp/stubs/pg_dump"
+chmod +x "$tmp/stubs/pg_dump"
+if PATH="$tmp/stubs:$PATH" bash ops/backup.sh >"$tmp/out" 2>"$tmp/err"; then exit 1; fi
+test ! -s "$tmp/out"
+test -z "$(ls -A "$BACKUP_DIR")"
+rm "$tmp/stubs/pg_dump"
+echo 'Ambiguous targets and partial exports rejected with no archive.'
 # A failed export must publish nothing and remove temporary files.
 if PGDATABASE=missing_fixture bash ops/backup.sh >/dev/null 2>&1; then
   echo 'Export of a missing database unexpectedly succeeded' >&2
@@ -128,7 +145,18 @@ for shape in empty incomplete; do
   fi
 done
 echo 'Empty and incomplete schemas rejected without publishing an archive.'
-archive=$(bash ops/backup.sh)
+# Use a fixed clock to force the same final name twice.
+printf '%s\n' '#!/bin/sh' 'echo 20261222T000000Z' > "$tmp/stubs/date"
+chmod +x "$tmp/stubs/date"
+archive=$(PATH="$tmp/stubs:$PATH" bash ops/backup.sh)
+cp "$archive" "$tmp/original.age"
+if PATH="$tmp/stubs:$PATH" bash ops/backup.sh >"$tmp/out" 2>"$tmp/err"; then exit 1; fi
+grep -q 'Archive name in use' "$tmp/err"
+test ! -s "$tmp/out"
+cmp "$tmp/original.age" "$archive"
+test "$(ls -A "$BACKUP_DIR")" = "ringer-20261222T000000Z.dump.age"
+if age -d -i "$tmp/unrelated" "$archive" >/dev/null 2>&1; then exit 1; fi
+echo 'Archive collision preserved the original and unrelated key rejected.'
 test "$(stat -c %a "$archive")" = 600
 head -c 100 "$archive" > "$tmp/truncated"
 if age -d -i "$tmp/key" "$tmp/truncated" >/dev/null 2>&1; then exit 1; fi

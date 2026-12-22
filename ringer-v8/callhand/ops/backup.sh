@@ -3,6 +3,13 @@
 set -euo pipefail
 umask 077
 : "${PGHOST:?}" "${PGUSER:?}" "${PGDATABASE:?}" "${BACKUP_RECIPIENT:?}" "${BACKUP_DIR:?}"
+# Use one explicit target for both preflight and export. A host list or
+# inherited connection overrides can select a different endpoint.
+if [[ "$PGHOST" == *,* || -n ${PGHOSTADDR:-} || -n ${PGSERVICE:-} ||
+      "$PGDATABASE" == *=* || "$PGDATABASE" == *://* ]]; then
+  echo "Require a single explicit backup target" >&2
+  exit 1
+fi
 [[ "$PGHOST" == /* || ${PGSSLMODE:-} == verify-full ]] || { echo "Require verified TLS" >&2; exit 1; }
 [[ "$BACKUP_RECIPIENT" == age1* && -d "$BACKUP_DIR" && "$BACKUP_DIR" == /* ]] || exit 1
 export PGCONNECT_TIMEOUT=15
@@ -22,5 +29,7 @@ out="$BACKUP_DIR/ringer-$stamp.dump.age"
 pg_dump --no-password --lock-wait-timeout=10s --format=custom --schema=public |
   age --encrypt --recipient "$BACKUP_RECIPIENT" > "$tmp"
 test -s "$tmp"
+# Refuse collisions, including a directory or symlink at the output path.
+[[ ! -e "$out" && ! -L "$out" ]] || { echo "Archive name in use" >&2; exit 1; }
 ln "$tmp" "$out"
 printf '%s\n' "$out"
