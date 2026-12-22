@@ -15,6 +15,22 @@ export default function Operations() {
   const open = followUps(desk);
   const reviewed = followUps(desk, true);
   const shift = handoff(desk);
+  function updates(row: (typeof rows)[number]) {
+    const context = " for " + providers[row.provider] + " " + row.id;
+    const event = { id: row.id, number: row.number, provider: row.provider, seconds: row.seconds };
+    const canDrop = row.outcome === "Connected" || row.outcome === "Emergency follow-up";
+    const canEscalate = !row.emergency && (row.reviewed || row.outcome === "Connected");
+    return <>
+      {row.interruptedAt !== undefined && <p>Disconnect reported at minute {row.interruptedAt}</p>}
+      {row.escalatedAt !== undefined && <p>Emergency reported at minute {row.escalatedAt}</p>}
+      {(canDrop || canEscalate) && <div className="row">
+        {canDrop && <button className="btn secondary" style={touch} aria-label={"Report late disconnect" + context}
+          onClick={()=>send({type:"attempt",event,snapshot:row,interrupted:true})}>Report late disconnect</button>}
+        {canEscalate && <button className="btn secondary" style={touch} aria-label={"Report late emergency" + context}
+          onClick={()=>send({type:"attempt",event,snapshot:row,emergency:true,unanswered:row.seconds===0})}>Report late emergency</button>}
+      </div>}
+    </>;
+  }
   function task(row: (typeof open)[number]) {
     const label = row.reviewed ? "Reopen" : !row.emergency ? "Mark reviewed" :
       row.acknowledgedAt === null ? "Acknowledge" : "Resolve emergency";
@@ -30,6 +46,7 @@ export default function Operations() {
           {" · "}{row.reviewed ? "Resolved" : row.acknowledgedAt === null ? "Needs acknowledgement" : "Acknowledged at minute " + row.acknowledgedAt}
         </p>}
         <strong>{providers[row.provider]} · {row.outcome}</strong>
+        {updates(row)}
         <div className="muted">{row.id} · {desk.minute - row.minute} min ago</div>
       </div>
       <div className="row">
@@ -106,6 +123,9 @@ export default function Operations() {
                 {route(desk,line)==="Connected" && <button className="btn secondary" style={touch} onClick={()=>send({type:"attempt",interrupted:true,event:{
                   provider,number:line.number,seconds:30,id:"demo-"+desk.entries.length
                 }})}>Simulate dropped call</button>}
+                <button className="btn secondary" style={touch} onClick={()=>send({type:"attempt",unanswered:true,event:{
+                  provider,number:line.number,seconds:0,id:"demo-"+desk.entries.length
+                }})}>Simulate unanswered call</button>
                 <button className="btn secondary" style={touch} onClick={()=>send({type:"attempt",emergency:true,event:{
                   provider,number:line.number,seconds:30,id:"demo-"+desk.entries.length
                 }})}>Simulate emergency</button>
@@ -138,9 +158,10 @@ export default function Operations() {
         <h2>Recent tests</h2>
         <div aria-live="polite">
           {!rows.length && <p>No tests yet. Choose a line above.</p>}
-          {rows.slice(0,5).map(row=><div className="spread" key={row.provider+row.id} style={{paddingBlock:8}}>
+          {rows.slice(0,5).map(row=><div className="spread" key={row.provider+row.id} style={{paddingBlock:8,flexWrap:"wrap",gap:8}}>
             <span>{providers[row.provider]} · {row.outcome}</span>
-            <span>{row.minutes} min · {money(row.cents)}</span>
+            <span>{row.id} · {row.minutes} min · {money(row.cents)}</span>
+            {row.outcome === "Connected" && updates(row)}
           </div>)}
         </div>
         <p className="muted">Showing the latest five. Totals include all {rows.length} tests in this session.</p>

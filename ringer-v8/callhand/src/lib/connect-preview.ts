@@ -6,7 +6,7 @@ type Provider = keyof typeof providers;
 type Line = { number: string; provider: Provider; shop: string; assistant: string; enabled: boolean; assignment: Finding };
 type Probe = { minute: number; up: boolean };
 type Attempt = { id: string; number: string; provider: Provider; seconds: number };
-type Entry = Attempt & { shop: string; minute: number; outcome: string; reviewed: boolean; emergency: boolean; acknowledgedAt: number | null; minutes: number; cents: number };
+type Entry = Attempt & { interruptedAt?: number; escalatedAt?: number; shop: string; minute: number; outcome: string; reviewed: boolean; emergency: boolean; acknowledgedAt: number | null; minutes: number; cents: number };
 export type Desk = {
   shop: string;
   minute: number;
@@ -125,7 +125,7 @@ type Action =
   | {type: "probe"; provider: Provider; up: boolean}
   | {type: "advance" | "minute"}
   | {type: "toggle"; number: string}
-  | {type: "attempt"; event: Attempt; interrupted?: boolean; emergency?: boolean}
+  | {type: "attempt"; event: Attempt; interrupted?: boolean; emergency?: boolean; unanswered?: boolean; snapshot?: Entry}
   | {type: "flag" | "acknowledge" | "resolve"; row: Entry}
   | {type: "review"; row: Entry; reviewed: boolean}
   | {type: "reset"};
@@ -168,7 +168,7 @@ export function operate(s: Desk, a: Action): Desk {
       let updated: Entry;
       if (a.type === "flag") {
         if (row.reviewed || row.emergency) return s;
-        updated = { ...row, emergency: true };
+        updated = { ...row, emergency: true, escalatedAt: s.minute };
       } else if (a.type === "acknowledge") {
         if (row.reviewed || !row.emergency || row.acknowledgedAt !== null) return s;
         updated = { ...row, acknowledgedAt: s.minute };
@@ -184,14 +184,34 @@ export function operate(s: Desk, a: Action): Desk {
     }
     case "attempt": {
       const e = a.event;
-      if (!e.id.trim() || !Number.isSafeInteger(e.seconds) || e.seconds <= 0 || e.seconds > 3600 ||
-          s.entries.some(row => row.shop === s.shop && row.provider === e.provider && row.id === e.id)) return s;
+      const id = typeof e.id === "string" ? e.id.trim() : "";
+      const unanswered = a.unanswered === true;
+      if (!id || !Number.isSafeInteger(e.seconds) || e.seconds > 3600 ||
+          (unanswered ? e.seconds !== 0 || a.interrupted === true : e.seconds <= 0)) return s;
       const result = route(s,e);
       if (result === "Unverified route") return s;
-      const outcome = result !== "Connected" ? result : a.interrupted === true ? "Interrupted" :
-        a.emergency === true ? "Emergency follow-up" : result;
+      const prior = s.entries.find(row => row.shop === s.shop && row.provider === e.provider && row.id === id);
+      if (a.snapshot && a.snapshot !== prior) return s;
+      if (prior) {
+        // Enrich only the original destination. Never replay usage, reset the
+        // call clock, downgrade urgency, or reopen a resolved emergency on retry.
+        if (prior.number !== e.number) return s;
+        const escalate = a.emergency === true && !prior.emergency;
+        const dropped = a.interrupted === true &&
+          (prior.outcome === "Connected" || prior.outcome === "Emergency follow-up");
+        if (!escalate && !dropped) return s;
+        const updated: Entry = {
+          ...prior,
+          ...(escalate ? { emergency: true, reviewed: false, acknowledgedAt: null, escalatedAt: s.minute } : {}),
+          ...(dropped ? { interruptedAt: s.minute } : {}),
+          outcome: dropped ? "Interrupted" : prior.outcome === "Connected" ? "Emergency follow-up" : prior.outcome,
+        };
+        return { ...s, entries: s.entries.map(row => row === prior ? updated : row) };
+      }
+      const outcome = result !== "Connected" ? result : unanswered ? "Unanswered" :
+        a.interrupted === true ? "Interrupted" : a.emergency === true ? "Emergency follow-up" : result;
       const minutes = result === "Connected" ? Math.ceil(e.seconds / 60) : 0;
-      const entry: Entry = { id: e.id, seconds: e.seconds, provider: e.provider, number: e.number,
+      const entry: Entry = { id, seconds: e.seconds, provider: e.provider, number: e.number,
         emergency: a.emergency === true, acknowledgedAt: null, shop: s.shop, minute: s.minute, outcome, reviewed: false, minutes, cents: minutes * sampleRates[e.provider].minute };
       return { ...s, entries: [entry, ...s.entries] };
     }

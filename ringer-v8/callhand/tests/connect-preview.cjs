@@ -128,12 +128,14 @@ test("connect operations fit six widths with active, failed and stale routes",{s
   const states=[screen(screen(active).click("Simulate dropped call")).click("Mark reviewed"),held,probe(down,"telnyx",true),operate(toggle(down,0),{type:"advance"})];
   const emergency=screen(active).click("Simulate emergency");
   states.push(emergency,operate(screen(emergency).click("Acknowledge"),{type:"advance"}));
+  const late=screen(operate(active,{type:"minute"})).click("Report late emergency");
+  states.push(screen(late).click("Report late disconnect"),screen(active).click("Simulate unanswered call"));
   const views=states.map(s=>screen(s).html).join("");
   const srcdoc=("<!doctype html><style>"+fs.readFileSync("src/app/globals.css","utf8")+"</style><main class='content'>"+views+"</main>").replaceAll("&","&amp;").replaceAll('"',"&quot;");
   const widths=[320,375,390,430,768,1280];
   const file=path.join(dir,"index.html");
   fs.writeFileSync(file,'<!doctype html>'+widths.map(w=>'<iframe width="'+w+'" height="1100" srcdoc="'+srcdoc+'"></iframe>').join("")+
-    '<script>window.onload=()=>{document.body.dataset.results=[...document.querySelectorAll("iframe")].map(f=>{const d=f.contentDocument;if(d.querySelectorAll("h1").length!==6)return "missing";if([...d.querySelectorAll("button,select")].some(e=>e.getBoundingClientRect().height<44))return "target";return [d.documentElement,...d.querySelectorAll(".card,button,.spread,.row")].some(e=>e.scrollWidth>e.clientWidth)?f.width:"ok"}).join(",")}</script>');
+    '<script>window.onload=()=>{document.body.dataset.results=[...document.querySelectorAll("iframe")].map(f=>{const d=f.contentDocument;if(d.querySelectorAll("h1").length!==8)return "missing";if([...d.querySelectorAll("button,select")].some(e=>e.getBoundingClientRect().height<44))return "target";return [d.documentElement,...d.querySelectorAll(".card,button,.spread,.row")].some(e=>e.scrollWidth>e.clientWidth)?f.width:"ok"}).join(",")}</script>');
   const html=execFileSync(chrome,["--headless","--disable-gpu","--disable-background-networking","--user-data-dir="+path.join(dir,"profile"),"--dump-dom",pathToFileURL(file).href],{encoding:"utf8",timeout:30000,maxBuffer:4000000,stdio:["ignore","pipe","pipe"]});
   assert.equal(html.match(/data-results="([^"]+)"/)?.[1],widths.map(()=>"ok").join(","));
 });
@@ -421,4 +423,71 @@ test("emergency flagged during an outage survives recovery without usage or auto
   assert.equal(handoff(s).urgent,1);
   assert.equal(totals(s).usage,0);
   assert.doesNotMatch(screen(s).html,/tel:|sms:|mailto:|<form/);
+});
+
+test("explicit unanswered calls enter follow-up with zero usage, ordinary zero durations remain invalid",()=>{
+  const s=screen(newDesk()).click("Simulate unanswered call");
+  assert.equal(followUps(s)[0].outcome,"Unanswered");
+  assert.equal(totals(s).usage,0);
+  assert.equal(attempt(s,0,"invalid",0),s);
+  assert.equal(operate(s,{type:"attempt",unanswered:true,event:{...history(s)[0],id:"bad",seconds:1}}),s);
+});
+
+test("late disconnect updates one connected record after recovery checks expire without replaying usage",()=>{
+  const first=attempt(newDesk(),0);
+  const s=screen(operate(first,{type:"advance"})).click("Report late disconnect");
+  assert.equal(history(s).length,1);
+  const [row]=followUps(s);
+  assert.equal(row.outcome,"Interrupted");
+  assert.equal(row.minute,0);
+  assert.equal(row.interruptedAt,5);
+  assert.deepEqual(totals(s),totals(first));
+  assert.equal(operate(s,{type:"attempt",event:row,interrupted:true}),s);
+});
+
+test("late emergency and disconnect converge in either order and preserve original age",()=>{
+  for(const order of [["emergency","interrupted"],["interrupted","emergency"]]){
+    const first=attempt(newDesk(),0);
+    const event=history(first)[0];
+    let s=operate(first,{type:"advance"});
+    for(const key of order)s=operate(s,{type:"attempt",event,[key]:true});
+    assert.equal(followUps(s).length,1);
+    assert.equal(followUps(s)[0].outcome,"Interrupted");
+    assert.equal(handoff(s).overdue,1);
+    assert.equal(attempt(s,0),s);
+    assert.deepEqual(totals(s),totals(first));
+  }
+});
+
+test("new urgency reopens a reviewed unanswered call exactly once and requires acknowledgement",()=>{
+  const missed=screen(newDesk()).click("Simulate unanswered call");
+  const closed=screen(missed).click("Mark reviewed");
+  const s=screen(operate(closed,{type:"advance"})).click("Report late emergency");
+  assert.equal(handoff(s).unacknowledged,1);
+  assert.equal(handoff(s).overdue,1);
+  assert.equal(act(s,"resolve"),s);
+  const resolved=act(act(s,"acknowledge"),"resolve");
+  const replay={type:"attempt",event:history(s)[0],emergency:true,unanswered:true};
+  assert.equal(operate(resolved,replay),resolved);
+  assert.equal(totals(resolved).minutes,0);
+});
+
+test("canonical IDs prevent whitespace replays and reject malformed identifiers",()=>{
+  const s=attempt(newDesk(),0,"  same  ");
+  assert.equal(history(s)[0].id,"same");
+  for(const id of ["same"," same ","  ",null,42])assert.equal(attempt(s,0,id),s);
+  assert.equal(history(attempt(s,1,"same")).length,2);
+});
+
+test("late update controls show both times and reject stale or different destinations",()=>{
+  const first=attempt(newDesk(),0);
+  const row=history(first)[0];
+  const urgent=screen(operate(first,{type:"minute"})).click("Report late emergency");
+  const s=screen(operate(urgent,{type:"minute"})).click("Report late disconnect");
+  assert.match(screen(s).html,/Emergency reported at minute 1/);
+  assert.match(screen(s).html,/Disconnect reported at minute 2/);
+  const reset=attempt(newDesk(),0);
+  assert.equal(operate(reset,{type:"attempt",event:row,snapshot:row,emergency:true}),reset);
+  const other={...first,lines:[...first.lines,{...first.lines[0],number:"+14165550188"}]};
+  assert.equal(operate(other,{type:"attempt",event:{...row,number:other.lines[2].number},emergency:true}),other);
 });
