@@ -368,7 +368,8 @@ test("a verified time-only question answers without a date or move proposal",asy
 test("a corrected returning caller time can select a later opening beyond the first four",async()=>{
   const slots=[13,14,15,16,17,18].map(h=>"2026-12-18T"+h+":00:00.000Z");
   const {call,job}=fixture({slots}), before={...job};
-  const ask=local_time=>call({action:"options",day:"tomorrow",local_time});
+  const ask=local_time=>call({action:"options",day:"2026-12-18",local_time});
+  assert.match(await call({action:"options",day:"tomorrow",local_time:"10:00"}),/No matching time/);
   assert.match(await ask("10:00"),/10 AM/);
   const corrected=await ask("13:00");
   assert.match(corrected,/Friday, December 18, at 1 PM = 2026-12-18T18:00/);
@@ -379,7 +380,7 @@ test("a corrected returning caller time can select a later opening beyond the fi
 test("nearby options say a Toronto date once and exclude another day's exact clock",async()=>{
   const {call}=fixture({slots:["2026-12-19T17:00:00.000Z","2026-12-18T14:00:00.000Z",
     "2026-12-18T18:00:00.000Z","2026-12-18T16:00:00.000Z"]});
-  const result=await call({action:"options",day:"tomorrow",local_time:"12:00"});
+  const result=await call({action:"options",day:"2026-12-18",local_time:"12:00"});
   assert.match(result,/unavailable.*11 AM.*1 PM/);
   assert.equal(result.match(/December 18/g).length,1);
   assert.doesNotMatch(result,/12 PM|9 AM|December 19/);
