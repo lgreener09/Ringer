@@ -32,11 +32,6 @@ jobs:
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: '24'
-      - name: Verify required lockfile metadata in an isolated checkout
-        run: |
-          npm install --package-lock-only --ignore-scripts --no-fund
-          node -e 'console.log("Resolved dependency",JSON.stringify(require("./package-lock.json").packages["node_modules/source-map-js"]))'
-          git diff --stat -- package-lock.json
       - run: npm ci
       - run: npm run typecheck
       - run: npm test
