@@ -27,7 +27,7 @@ export const PLANS: Record<PlanId, Plan> = {
   starter: {
     id: "starter",
     name: "Starter",
-    priceCad: 49,
+    priceCad: 79,
     includedMinutes: 100,
     overagePerMinuteCad: null,
     maxWorkers: 1,
@@ -52,7 +52,7 @@ export const PLANS: Record<PlanId, Plan> = {
   pro: {
     id: "pro",
     name: "Pro",
-    priceCad: 149,
+    priceCad: 249,
     includedMinutes: 500,
     overagePerMinuteCad: 0.3,
     maxWorkers: 3,
@@ -78,7 +78,7 @@ export const PLANS: Record<PlanId, Plan> = {
   crew: {
     id: "crew",
     name: "Crew",
-    priceCad: 299,
+    priceCad: 499,
     includedMinutes: 1200,
     overagePerMinuteCad: 0.25,
     maxWorkers: null,
