@@ -12,14 +12,19 @@ const check=load("billing/catalog",{PLANS,process:{env:{VERCEL_ENV:"preview",STR
  basePriceId:id=>id,overagePriceId:id=>id==="starter"?null:id+"-extra"},"checkCatalog");
 const fixture=(price={},meter={})=>({
  prices:{retrieve:async id=>({currency:"cad",active:true,livemode:false,billing_scheme:"per_unit",
-   unit_amount:{starter:4900,pro:14900,crew:29900,"pro-extra":30,"crew-extra":25}[id],
+   unit_amount:{starter:7900,pro:24900,crew:49900,"pro-extra":30,"crew-extra":25}[id],
    recurring:{interval:"month",interval_count:1,usage_type:id.includes("extra")?"metered":"licensed",meter:"meter"},...price})},
  billing:{meters:{retrieve:async()=>({status:"active",livemode:false,event_name:"minutes",default_aggregation:{formula:"sum"},
  customer_mapping:{event_payload_key:"stripe_customer_id"},value_settings:{event_payload_key:"value"},...meter})}}
 });
+test("approved launch price and included-minute commitments remain explicit",()=>{
+ assert.deepEqual(Object.values(PLANS).map(p=>[p.id,p.priceCad,p.includedMinutes,p.overagePerMinuteCad]),[
+  ["starter",79,100,null],["pro",249,500,0.3],["crew",499,1200,0.25]
+ ]);
+});
 test("all CAD base prices and metered rates match the catalog",async()=>{
  for(const id of ["starter","pro","crew"])await check(fixture(),id);
- for(const patch of [{currency:"usd"},{unit_amount:14901},{active:false},{livemode:true},{transform_quantity:{divide_by:2}}])
+ for(const patch of [{currency:"usd"},{unit_amount:24901},{unit_amount:14900},{active:false},{livemode:true},{transform_quantity:{divide_by:2}}])
    await assert.rejects(check(fixture(patch),"pro"));
  for(const patch of [{event_name:"other"},{status:"inactive"},{default_aggregation:{formula:"count"}}])
    await assert.rejects(check(fixture({},patch),"crew"));
@@ -53,6 +58,6 @@ test("sandbox setup rejects live keys, defaults to read-only and reuses the cata
  await configure(s,PLANS);assert.equal(meters.length+prices.length,0);
  const first=await configure(s,PLANS,true);
  assert.deepEqual(await configure(s,PLANS,true),first);
- assert.equal(meters.length,1);assert.deepEqual(prices.map(p=>p.unit_amount),[4900,14900,30,29900,25]);
+ assert.equal(meters.length,1);assert.deepEqual(prices.map(p=>p.unit_amount),[7900,24900,30,49900,25]);
  prices[0].currency="usd";await assert.rejects(configure(s,PLANS,true),/mismatch/);
 });
