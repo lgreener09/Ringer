@@ -26,7 +26,7 @@ test("all CAD base prices and metered rates match the catalog",async()=>{
 });
 test("overlapping usage retries keep a stable event and advance only the difference",async()=>{
  const submitted=[], saved=[];
- const usage=load("usage",{getPlan:()=>({overagePerMinuteCad:0.30,includedMinutes:500}),
+ const usage=load("usage",{getPlan:()=>({overagePerMinuteCad:0.30,includedMinutes:750}),
  addMonths:d=>new Date(d.getTime()+32*86400000),
  reportOverageMinutes:async(...args)=>{submitted.push(args);return submitted.length>1},
  supabaseAdmin:()=>({
@@ -66,4 +66,29 @@ test("launch prices and allowances stay aligned with approved tiers",()=>{
  assert.equal(PLANS.crew.maxWorkers,null);
  assert.ok(PLANS.crew.bullets.some(s=>s.includes("1,500 minutes")));
  assert.ok(!PLANS.crew.bullets.some(s=>/unlimited.*minutes/i.test(s)));
+});
+
+test("launch guard: Starter has no metered price",()=>{
+ assert.equal(PLANS.starter.overagePerMinuteCad,null);
+ assert.equal(PLANS.starter.features.booking,false);
+});
+test("launch guard: Pro and Crew overages have positive rates",()=>{
+ for(const id of ["pro","crew"])assert.ok(PLANS[id].overagePerMinuteCad>0);
+});
+test("launch guard: included minutes strictly increase with tier",()=>{
+ assert.ok(PLANS.starter.includedMinutes<PLANS.pro.includedMinutes);
+ assert.ok(PLANS.pro.includedMinutes<PLANS.crew.includedMinutes);
+});
+test("launch guard: Crew seats are unlimited but Pro seats are capped",()=>{
+ assert.equal(PLANS.crew.maxWorkers,null);
+ assert.equal(PLANS.pro.maxWorkers,3);
+});
+test("launch guard: tier descriptions match configured included minutes",()=>{
+ for(const id of ["starter","pro","crew"]){
+  const p=PLANS[id],display=p.includedMinutes.toLocaleString("en-CA");
+  assert.ok(p.bullets.some(b=>b.includes(display+" minutes")),id+" minute description drift");
+ }
+});
+test("launch guard: overage is cheaper per minute on Crew than Pro",()=>{
+ assert.ok(PLANS.crew.overagePerMinuteCad<PLANS.pro.overagePerMinuteCad);
 });
