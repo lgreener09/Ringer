@@ -93,3 +93,44 @@ test("launch guard: tier descriptions match configured included minutes",()=>{
 test("launch guard: overage is cheaper per minute on Crew than Pro",()=>{
  assert.ok(PLANS.crew.overagePerMinuteCad<PLANS.pro.overagePerMinuteCad);
 });
+
+test("checkout stays unavailable when Stripe signing secret is absent",()=>{
+ const {checkoutReady}=load("billing/access",{process:{env:{STRIPE_SECRET_KEY:"sk_test_fixture",STRIPE_PRICE_STARTER:"price_starter"}}},"{checkoutReady}");
+ assert.equal(checkoutReady("starter"),false);
+});
+test("Starter checkout requires a base price but never an overage price",()=>{
+ const {checkoutReady}=load("billing/access",{process:{env:{STRIPE_SECRET_KEY:"sk_test_fixture",STRIPE_PRICE_STARTER:"price_starter",STRIPE_WEBHOOK_SECRET:"whsec_fixture"}}},"{checkoutReady}");
+ assert.equal(checkoutReady("starter"),true);
+ assert.equal(checkoutReady("pro"),false);
+});
+test("Pro checkout fails closed without its meter event and overage price",()=>{
+ const env={STRIPE_SECRET_KEY:"sk_test_fixture",STRIPE_PRICE_PRO:"price_pro",STRIPE_WEBHOOK_SECRET:"whsec_fixture"};
+ const {checkoutReady}=load("billing/access",{process:{env}},"{checkoutReady}");
+ assert.equal(checkoutReady("pro"),false);
+ env.STRIPE_METER_EVENT_NAME="ringer_overage_minutes_v1";
+ assert.equal(checkoutReady("pro"),false);
+ env.STRIPE_PRICE_PRO_OVERAGE="price_pro_extra";
+ assert.equal(checkoutReady("pro"),true);
+});
+test("Crew checkout requires its own overage price, not Pro's",()=>{
+ const env={STRIPE_SECRET_KEY:"sk_test_fixture",STRIPE_PRICE_CREW:"price_crew",STRIPE_WEBHOOK_SECRET:"whsec_fixture",STRIPE_METER_EVENT_NAME:"ringer_overage_minutes_v1",STRIPE_PRICE_PRO_OVERAGE:"price_pro_extra"};
+ const {checkoutReady}=load("billing/access",{process:{env}},"{checkoutReady}");
+ assert.equal(checkoutReady("crew"),false);
+ env.STRIPE_PRICE_CREW_OVERAGE="price_crew_extra";
+ assert.equal(checkoutReady("crew"),true);
+});
+test("billing access is restricted to the owner of the exact non-demo shop",()=>{
+ const {billingAllowed}=load("billing/access",{},"{billingAllowed}");
+ assert.equal(billingAllowed("owner",false,"shop-a","shop-a"),true);
+ for(const args of [["worker",false,"shop-a","shop-a"],["owner",true,"shop-a","shop-a"],["owner",false,"shop-a","shop-b"],["owner",false,"shop-a",null]])
+  assert.equal(billingAllowed(...args),false);
+});
+test("reverse Stripe price mapping accepts only configured base prices",()=>{
+ const env={STRIPE_PRICE_STARTER:"price_starter",STRIPE_PRICE_PRO:"price_pro",STRIPE_PRICE_CREW:"price_crew",STRIPE_PRICE_PRO_OVERAGE:"price_extra"};
+ const {planFromPriceId}=load("billing/stripe",{process:{env}},"{planFromPriceId}");
+ assert.equal(planFromPriceId("price_starter"),"starter");
+ assert.equal(planFromPriceId("price_pro"),"pro");
+ assert.equal(planFromPriceId("price_crew"),"crew");
+ assert.equal(planFromPriceId("price_extra"),null);
+ assert.equal(planFromPriceId("price_unknown"),null);
+});
