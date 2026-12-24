@@ -141,7 +141,10 @@ test("checkout readiness never mistakes a blank overage price for a configured o
  assert.equal(checkoutReady("pro"),false);
 });
 test("Stripe catalog rejects metered prices missing their meter",async()=>{
- await assert.rejects(check(fixture({recurring:{interval:"month",interval_count:1,usage_type:"metered",meter:null}}),"pro"),/Missing usage meter/);
+ const s=fixture();
+ const retrieve=s.prices.retrieve;
+ s.prices.retrieve=async id=>id==="pro-extra"?{...(await retrieve(id)),recurring:{interval:"month",interval_count:1,usage_type:"metered",meter:null}}:retrieve(id);
+ await assert.rejects(check(s,"pro"),/Missing usage meter/);
 });
 test("Stripe catalog rejects incorrect overage amounts",async()=>{
  await assert.rejects(check(fixture({unit_amount:26}),"crew"),/Unexpected plan price/);
