@@ -56,3 +56,14 @@ test("sandbox setup rejects live keys, defaults to read-only and reuses the cata
  assert.equal(meters.length,1);assert.deepEqual(prices.map(p=>p.unit_amount),[7900,24900,30,49900,25]);
  prices[0].currency="usd";await assert.rejects(configure(s,PLANS,true),/mismatch/);
 });
+
+test("launch prices and allowances stay aligned with approved tiers",()=>{
+ assert.deepEqual(Object.fromEntries(Object.entries(PLANS).map(([id,p])=>[id,{price:p.priceCad,minutes:p.includedMinutes,overage:p.overagePerMinuteCad}])),{
+  starter:{price:79,minutes:150,overage:null},
+  pro:{price:249,minutes:750,overage:0.30},
+  crew:{price:499,minutes:1500,overage:0.25}
+ });
+ assert.equal(PLANS.crew.maxWorkers,null);
+ assert.ok(PLANS.crew.bullets.some(s=>s.includes("1,500 minutes")));
+ assert.ok(!PLANS.crew.bullets.some(s=>/unlimited.*minutes/i.test(s)));
+});
