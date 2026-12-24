@@ -79,7 +79,7 @@ export const PLANS: Record<PlanId, Plan> = {
     id: "crew",
     name: "Crew",
     priceCad: 299,
-    includedMinutes: 1200,
+    includedMinutes: 1500,
     overagePerMinuteCad: 0.25,
     maxWorkers: null,
     features: {
@@ -94,7 +94,7 @@ export const PLANS: Record<PlanId, Plan> = {
     bullets: [
       "Everything in Pro",
       "Unlimited crew members",
-      "1,200 minutes, then $0.25/min",
+      "1,500 minutes, then $0.25/min",
       "Priority support",
     ],
   },
