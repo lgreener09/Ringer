@@ -26,7 +26,8 @@ test("all CAD base prices and metered rates match the catalog",async()=>{
 });
 test("overlapping usage retries keep a stable event and advance only the difference",async()=>{
  const submitted=[], saved=[];
- const usage=load("usage",{getPlan:()=>({overagePerMinuteCad:0.30,includedMinutes:750}),
+ // Deliberately use a 500-minute synthetic threshold to exercise metered overage retries.
+ const usage=load("usage",{getPlan:()=>({overagePerMinuteCad:0.30,includedMinutes:500}),
  addMonths:d=>new Date(d.getTime()+32*86400000),
  reportOverageMinutes:async(...args)=>{submitted.push(args);return submitted.length>1},
  supabaseAdmin:()=>({
