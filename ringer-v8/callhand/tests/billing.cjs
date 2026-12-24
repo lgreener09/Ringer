@@ -56,3 +56,25 @@ test("sandbox setup rejects live keys, defaults to read-only and reuses the cata
  assert.equal(meters.length,1);assert.deepEqual(prices.map(p=>p.unit_amount),[4900,14900,30,29900,25]);
  prices[0].currency="usd";await assert.rejects(configure(s,PLANS,true),/mismatch/);
 });
+
+test("subscription checkout permits discount codes without automatically applying a live coupon",()=>{
+ const source=fs.readFileSync("src/app/api/billing/checkout/route.ts","utf8");
+ assert.match(source,/allow_promotion_codes:\s*true/);
+ assert.match(source,/mode:\s*"subscription"/);
+ assert.doesNotMatch(source,/discounts:\s*\[/);
+ assert.doesNotMatch(source,/RINGERFOUNDING20|RINGER_FOUNDING10_20OFF_6MO/);
+});
+test("subscription checkout enforces owner access, validates catalog and blocks duplicate active subscriptions",()=>{
+ const source=fs.readFileSync("src/app/api/billing/checkout/route.ts","utf8");
+ assert.match(source,/billingAllowed\(role,\s*company\.is_demo,\s*company\.id,/);
+ assert.match(source,/checkCatalog\(s,\s*plan\)/);
+ assert.match(source,/company\.stripe_subscription_id\s*&&/);
+ assert.match(source,/\["canceled","incomplete_expired"\]/);
+});
+test("Stripe webhook verifies signature before subscription sync and scopes updates by customer",()=>{
+ const source=fs.readFileSync("src/app/api/stripe/webhook/route.ts","utf8");
+ assert.match(source,/webhooks\.constructEvent\(/);
+ assert.match(source,/env\("STRIPE_WEBHOOK_SECRET"\)/);
+ assert.match(source,/\.eq\("stripe_customer_id",\s*customerId\)/);
+ assert.match(source,/Subscription shop mismatch/);
+});
