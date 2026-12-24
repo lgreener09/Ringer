@@ -134,3 +134,15 @@ test("reverse Stripe price mapping accepts only configured base prices",()=>{
  assert.equal(planFromPriceId("price_extra"),null);
  assert.equal(planFromPriceId("price_unknown"),null);
 });
+
+test("checkout readiness never mistakes a blank overage price for a configured one",()=>{
+ const env={STRIPE_SECRET_KEY:"sk_test_fixture",STRIPE_PRICE_PRO:"price_pro",STRIPE_WEBHOOK_SECRET:"whsec_fixture",STRIPE_METER_EVENT_NAME:"ringer_overage_minutes_v1",STRIPE_PRICE_PRO_OVERAGE:""};
+ const {checkoutReady}=load("billing/access",{process:{env}},"{checkoutReady}");
+ assert.equal(checkoutReady("pro"),false);
+});
+test("Stripe catalog rejects metered prices missing their meter",async()=>{
+ await assert.rejects(check(fixture({recurring:{interval:"month",interval_count:1,usage_type:"metered",meter:null}}),"pro"),/Missing usage meter/);
+});
+test("Stripe catalog rejects incorrect overage amounts",async()=>{
+ await assert.rejects(check(fixture({unit_amount:26}),"crew"),/Unexpected plan price/);
+});
