@@ -15,7 +15,7 @@ Never set these values in production. No paid SMS has been authorized.
 ## Still required before any production rollout
 1. **Completed in sandbox:** competing independent claim and transition requests verified exactly one winner. Repeat after production schema deployment with feature flag off.
 2. Real signed Twilio callback URL verification behind the deployed reverse proxy (canonical URL, signature, host mismatch, body limits, and provider-specific fields). Mock tests alone do not prove this.
-3. Complete inbox lifecycle: retention/cleanup policy, operator inspection, safe queue progress beyond the oldest 50 inbox entries, and alerts for unresolved states. A sandbox-only scheduled reconciliation endpoint exists but is not runtime-verified or enabled.
+3. Complete inbox lifecycle: retention and rotating queue scan are implemented and sandbox-tested. Retention remains operator-triggered; operator inspection, unresolved-state alerts, and Vercel runtime verification are still required. A sandbox-only scheduled reconciliation endpoint exists but is not runtime-verified or enabled.
 4. Verify RLS/grants, company isolation, opt-outs, and missed-call dedupe race (`job_id IS NULL` currently uses non-atomic lookup/insert).
 5. Review and order production migrations; deploy DB first, app second, with flag **off**; verify rollback plan and observability.
 6. Verify Twilio compliance and messaging configuration; require separate explicit authorization before any paid SMS.
@@ -23,6 +23,11 @@ Never set these values in production. No paid SMS has been authorized.
 
 ## Known limitations
 - Insert-first dedupe conservatively blocks retries after definite failure or ambiguous submission.
-- Inbox is durable and a sandbox-gated scheduled reconciliation endpoint is coded, but it has not been runtime-verified; oldest-row starvation and retention remain unresolved.
+- Inbox is durable and a sandbox-gated scheduled reconciliation endpoint is coded, but it has not been runtime-verified; oldest-row starvation is mitigated by scan rotation; retention is manual-only, and alerting remains unresolved.
 - No customer-visible delivery dashboard or complete operator reconciliation workflow.
 - Green CI and sandbox tests do **not** establish production readiness.
+
+## Retention validation (sandbox, 2026-12-25)
+- Rollback-only test: one matched 40-day-old delivered callback was removed; an old accepted callback, an unmatched old callback, and a 10-day-old callback were preserved.
+- Rejected cleanup limit 201 and minimum age 29 days. All test inserts rolled back.
+- No automated retention job or customer SMS was run.
