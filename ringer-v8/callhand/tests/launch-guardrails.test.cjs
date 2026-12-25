@@ -97,7 +97,7 @@ test("SMS transition guard refuses duplicate and out-of-order transitions", () =
 test("SMS cannot transition directly from pending to delivered", () => {
   assert.match(smsStates, /pending: \["sending", "cancelled"\]/);
 });
-test("SMS sending requires a provider outcome before delivery", () => {
+test("SMS sending may receive a verified immediate delivery callback", () => {
   assert.match(smsStates, /sending: \["accepted", "failed", "unknown"\]/);
 });
 test("SMS accepted submissions can be reconciled without resending", () => {
