@@ -23,6 +23,8 @@ export async function POST(req: Request) {
   if (!contentType.toLowerCase().startsWith("application/x-www-form-urlencoded")) {
     return NextResponse.json({ error: "invalid content type" }, { status: 415 });
   }
+  const declaredLength = Number(req.headers.get("content-length") ?? 0);
+  if (declaredLength > 8192) return NextResponse.json({ error: "payload too large" }, { status: 413 });
   const raw = await req.text();
   if (raw.length > 8192) return NextResponse.json({ error: "payload too large" }, { status: 413 });
   const params = new URLSearchParams(raw);
