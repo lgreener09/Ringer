@@ -90,7 +90,7 @@ export async function afterCallUsage(company: UsageCompany): Promise<void> {
       plan.overagePerMinuteCad === null
         ? level >= 150
           ? `You're at ${u.used} of ${u.included} minutes this month. Calls are now kept short (message only). Upgrade to Pro for full coverage.`
-          : `You've used ${u.used} of your ${u.included} minutes this month. Upgrade to Pro for 500 minutes and booking.`
+          : `You've used ${u.used} of your ${u.included} minutes this month. Upgrade to Pro for ${getPlan("pro").includedMinutes} minutes and booking.`
         : `You've used ${u.used} of ${u.included} included minutes this month. Extra minutes are $${plan.overagePerMinuteCad.toFixed(2)} each.`;
     await sendOwnerSummary(company.owner_phone, msg);
   }
