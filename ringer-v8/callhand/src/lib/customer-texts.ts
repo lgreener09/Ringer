@@ -5,7 +5,7 @@ import { getPlan } from "@/lib/plans";
 
 /**
  * Texts to homeowners. These are service messages about a job the customer
- * asked for, not marketing. Every first text to a number says how to opt out;
+ * asked for, not marketing. Every service text says how to opt out;
  * Twilio handles STOP replies automatically for Canadian long codes.
  */
 
@@ -69,7 +69,7 @@ function firstName(n: string | null | undefined) {
 }
 
 /** The message text for each kind. Kept short: one SMS segment where possible. */
-export function textBody(c: TextCompany, kind: CustomerTextKind, job?: TextJob, _firstToNumber = false): string {
+export function textBody(c: TextCompany, kind: CustomerTextKind, job?: TextJob): string {
   const hi = `Hi${firstName(job?.customerName)},`;
   const when = job?.scheduled_start ? formatLocal(job.scheduled_start, c.timezone) : "";
   // Insert-first deduplication records do not prove delivery. Always include opt-out.
@@ -117,15 +117,8 @@ export async function sendCustomerText(c: TextCompany, kind: CustomerTextKind, j
     if (count > 0) return false;
   }
 
-  // Has this number had a text from this shop before? If not, include the opt-out line.
-  const { count: prior, error: priorLookupError } = await db
-    .from("customer_texts")
-    .select("id", { count: "exact", head: true })
-    .eq("company_id", c.id)
-    .eq("to_number", to);
-  // Unknown history must not silently bypass opt-out and deduplication checks.
-  if (priorLookupError || prior === null) return false;
-  const body = textBody(c, kind, job ?? undefined, prior === 0);
+  // Every service message includes opt-out, so prior-send history is unnecessary.
+  const body = textBody(c, kind, job ?? undefined);
 
   // Insert first: the unique index stops duplicates even if two requests race.
   const aboutStart = kind === "confirmation" || kind === "reminder" ? job?.scheduled_start ?? null : null;
