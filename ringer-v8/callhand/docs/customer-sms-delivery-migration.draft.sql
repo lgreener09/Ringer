@@ -1,6 +1,10 @@
 -- DRAFT ONLY: customer SMS delivery tracking schema.
 -- Do not apply to production until the sender and signed callback are implemented.
 -- Apply and verify in an isolated database before rollout.
+-- IMPORTANT: Dec 25 inspection found sandbox already has send_state and provider_sid,
+-- while production does not. Reconcile these existing sandbox fields and their
+-- semantics with delivery_status/twilio_sid before applying this draft anywhere.
+-- This draft is NOT a ready-to-run migration against the existing sandbox.
 begin;
 
 alter table public.customer_texts
