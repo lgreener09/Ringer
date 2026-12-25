@@ -154,6 +154,9 @@ export function JobItem({ job, tz, pack }: { job: Job; tz: string; pack: TradePa
         </div>
       </div>
       <div className="item-side">
+        {job.scheduled_start && ["scheduled", "dispatched"].includes(job.status) && new Date(job.scheduled_start).getTime() < Date.now() ? (
+          <span className="badge urgent" title="Appointment start time has passed; verify its status">Overdue · review</span>
+        ) : null}
         <StatusBadge s={job.status} />
         <span className="muted small">{job.worker?.name ?? "Unassigned"}</span>
       </div>
