@@ -1,0 +1,64 @@
+import { supabaseAdmin } from "@/lib/supabase/admin";
+import { trackedSms, smsConfigured } from "@/lib/notify";
+
+/**
+ * Sandbox-stage tracked SMS sender. Must not be invoked by production routes
+ * until matching schema and claim RPC have been deployed and verified.
+ * The database row must already exist in 'pending' state.
+ */
+export async function sendTrackedCustomerSms(id: string): Promise<"accepted" | "failed" | "unknown" | "skipped"> {
+  if (!smsConfigured()) return "skipped";
+  const db = supabaseAdmin();
+  const claimToken = crypto.randomUUID();
+  const { data: claimed, error: claimError } = await db.rpc("claim_customer_sms", {
+    p_id: id,
+    p_token: claimToken,
+  });
+  if (claimError || claimed !== true) return "skipped";
+
+  // Claim first; any crash or uncertainty must not permit a duplicate send.
+  const { data: row, error: readError } = await db
+    .from("customer_texts")
+    .select("id,to_number,body,send_state,claim_token")
+    .eq("id", id)
+    .eq("claim_token", claimToken)
+    .single();
+
+  if (readError || !row || row.send_state !== "sending") {
+    // Cannot safely infer whether another process made an attempt.
+    return "unknown";
+  }
+
+  let status: "accepted" | "failed" | "unknown" = "unknown";
+  let sid: string | null = null;
+  let errorCode: string | null = null;
+  try {
+    const result = await trackedSms(row.to_number, row.body, null);
+    sid = result.sid ?? null;
+    status = ["failed", "undelivered", "canceled"].includes(result.status)
+      ? "failed" : sid ? "accepted" : "unknown";
+    errorCode = result.errorCode == null ? null : String(result.errorCode);
+  } catch (error) {
+    // Network timeouts may occur after provider acceptance. Never auto-retry.
+    errorCode = String((error as { code?: string | number } | null)?.code ?? "submission_uncertain");
+  }
+
+  const { data: updated, error: updateError } = await db.from("customer_texts")
+    .update({
+      send_state: status,
+      provider_sid: sid,
+      last_error_code: errorCode,
+      resolved_at: status === "failed" ? new Date().toISOString() : null,
+    })
+    .eq("id", id)
+    .eq("claim_token", claimToken)
+    .eq("send_state", "sending")
+    .select("id")
+    .maybeSingle();
+
+  if (updateError || !updated) {
+    // Twilio may have accepted this message even if persistence failed.
+    return "unknown";
+  }
+  return status;
+}
