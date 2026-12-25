@@ -1,40 +1,28 @@
 # Customer SMS integration: release gates
 
-As of 2026-12-25 this is development code on draft PR #17, not deployed.
-The existing production SMS path remains unchanged unless BOTH
-`RINGER_TRACKED_CUSTOMER_SMS=sandbox-only` and
-`RINGER_DEPLOYMENT_ENV=sandbox` are explicitly set. Never set these
-on production. The sandbox requires the claim RPC and delivery columns.
+Status: draft PR #17; **not production-deployed**. Tracked SMS is enabled only when
+`RINGER_TRACKED_CUSTOMER_SMS=sandbox-only` and `RINGER_DEPLOYMENT_ENV=sandbox`.
+Never set these values in production. No paid SMS has been authorized.
 
-## Verified
-- Sandbox database: five tracking fields, expanded state constraint, two indexes.
-- Sandbox claim RPC: service_role can execute; anon/authenticated cannot.
-- GitHub Actions #236: 122 tests passed before sandbox workflow gate.
-- Sender and callback wiring exist in draft branch; no paid SMS sent.
+## Verified as of 2026-12-25
+- GitHub Actions run #288: **143 tests passed, 0 failed**, including six mocked HTTP callback tests and early-inbox sender tests.
+- Sandbox schema: tracking columns, status constraint, indexes, service-role-only claim and transition RPCs.
+- Sandbox durable callback inbox migration applied; rollback-only tests confirmed terminal callback precedence and invalid-SID rejection, with zero test records left.
+- Rollback-only sandbox transition tests confirmed first update succeeds and stale transition is rejected. This is **sequential contention simulation**, not two simultaneously executing transactions.
+- Callback handler rejects unsigned requests, malformed/duplicate fields; signed unknown-SID callbacks are persisted to inbox; sender consults inbox after SID persistence.
+- Ambiguous submission timeouts never trigger automatic resends.
 
-## Mandatory before launch
-1. Mock Twilio creation and callback end to end with a sandbox database row.
-2. Exercise two concurrent claims for one row: exactly one may succeed.
-3. Handle callback arriving before provider_sid persistence without losing
-   final delivery status. Current callback responds 409 for an unknown SID;
-   that is not sufficient proof of reliable replay or reconciliation.
-4. Verify Twilio signature using the exact externally configured HTTPS
-   callback URL behind any proxy; reject mismatched host, duplicate fields,
-   invalid signatures and unknown SIDs.
-5. Ensure ambiguous send timeouts never automatically resend, and provide
-   operator reconciliation for unknown/sending-expired states.
-6. Review RLS, grants, cross-company isolation, throttling race for missed-call
-   texts (job_id NULL), opt-outs, and real Twilio callback error behavior.
-7. Replace the draft migration with a reviewed, ordered migration and deploy
-   database first, then app. Keep feature flag off until runtime verification.
-8. Confirm Twilio compliance approval, messaging configuration and sender
-   registration. Any live SMS needs separate explicit authorization.
-9. Verify production environment settings and monitoring, and document
-   rollback before merging PR #17.
+## Still required before any production rollout
+1. **True concurrent** claim and transition test using two independent database sessions; verify exactly one winner and no terminal downgrade.
+2. Real signed Twilio callback URL verification behind the deployed reverse proxy (canonical URL, signature, host mismatch, body limits, and provider-specific fields). Mock tests alone do not prove this.
+3. Complete inbox lifecycle: retention/cleanup policy, operator inspection, durable reconciliation worker for callbacks that arrive after the sender's one-time inbox read, and alerts for unresolved states.
+4. Verify RLS/grants, company isolation, opt-outs, and missed-call dedupe race (`job_id IS NULL` currently uses non-atomic lookup/insert).
+5. Review and order production migrations; deploy DB first, app second, with flag **off**; verify rollback plan and observability.
+6. Verify Twilio compliance and messaging configuration; require separate explicit authorization before any paid SMS.
+7. Production environment/security review, monitoring, and final approval before merging/deploying PR #17.
 
 ## Known limitations
-- Current customer-text insert-first dedupe still prevents automatic retry
-  after failed or uncertain submission; this is intentionally conservative.
-- Missed-call lookup and insert are not atomic across concurrent calls.
-- No operational reconciliation worker or customer-visible delivery dashboard.
-- CI success is not a substitute for runtime integration verification.
+- Insert-first dedupe conservatively blocks retries after definite failure or ambiguous submission.
+- Inbox is durable but lacks an asynchronous reconciliation worker; a callback arriving after the sender's single read may remain unresolved.
+- No customer-visible delivery dashboard or complete operator reconciliation workflow.
+- Green CI and sandbox tests do **not** establish production readiness.
