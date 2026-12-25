@@ -77,3 +77,15 @@ test("every service text includes opt-out even when send history is ambiguous", 
   assert.match(texts, /const optOut = " Reply STOP to opt out\."/);
   assert.doesNotMatch(texts, /firstToNumber \? " Reply STOP to opt out\."/);
 });
+
+const smsStates = read("lib/sms-delivery-state.ts");
+test("SMS delivery state model has explicit terminal states", () => {
+  assert.match(smsStates, /delivered: \[\]/);
+  assert.match(smsStates, /failed: \[\]/);
+  assert.match(smsStates, /cancelled: \[\]/);
+});
+test("ambiguous SMS submissions cannot be automatically retried", () => {
+  assert.match(smsStates, /return status === "pending"/);
+  assert.match(smsStates, /return status === "unknown"/);
+  assert.match(smsStates, /unknown: \["accepted", "delivered", "failed", "cancelled"\]/);
+});
