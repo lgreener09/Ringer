@@ -8,6 +8,13 @@ import { trackedSms, smsConfigured } from "@/lib/notify";
  */
 export async function sendTrackedCustomerSms(id: string): Promise<"accepted" | "failed" | "unknown" | "skipped"> {
   if (!smsConfigured()) return "skipped";
+  const callbackUrl = process.env.TWILIO_SMS_STATUS_CALLBACK_URL;
+  if (!callbackUrl) return "skipped";
+  try {
+    const parsed = new URL(callbackUrl);
+    if (parsed.protocol !== "https:" || parsed.username || parsed.password || parsed.search || parsed.hash ||
+        parsed.pathname !== "/api/sms/twilio-status") return "skipped";
+  } catch { return "skipped"; }
   const db = supabaseAdmin();
   const claimToken = crypto.randomUUID();
   const { data: claimed, error: claimError } = await db.rpc("claim_customer_sms", {
@@ -33,7 +40,7 @@ export async function sendTrackedCustomerSms(id: string): Promise<"accepted" | "
   let sid: string | null = null;
   let errorCode: string | null = null;
   try {
-    const result = await trackedSms(row.to_number, row.body, null);
+    const result = await trackedSms(row.to_number, row.body, null, callbackUrl);
     sid = result.sid ?? null;
     status = ["failed", "undelivered", "canceled"].includes(result.status)
       ? "failed" : sid ? "accepted" : "unknown";
