@@ -64,6 +64,23 @@ async function syncSubscription(sub: Stripe.Subscription, companyIdHint: string 
 
   if (companyIdHint && sub.metadata?.company_id && sub.metadata.company_id !== companyIdHint)
     throw Error("Subscription shop mismatch");
+  // Ignore unrelated sandbox/CLI subscriptions only when there is no company hint.
+  // A missing explicitly linked company remains an error rather than silently succeeding.
+  if (!companyId) {
+    const { data: company, error: lookupError } = await db
+      .from("companies")
+      .select("id")
+      .eq("stripe_customer_id", customerId)
+      .maybeSingle();
+    if (lookupError) throw Error("Subscription company lookup failed");
+    if (!company) {
+      console.info("Ignoring Stripe subscription with no matching RINGER company", {
+        event: "unmatched_subscription",
+      });
+      return;
+    }
+  }
+
   const q = db.from("companies").update(patch).eq("stripe_customer_id", customerId);
   const { error } = await (companyId ? q.eq("id", companyId) : q).select("id").single();
   if (error) throw Error("Subscription sync incomplete");
