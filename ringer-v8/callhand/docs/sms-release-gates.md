@@ -8,12 +8,12 @@ Never set these values in production. No paid SMS has been authorized.
 - GitHub Actions run #288: **143 tests passed, 0 failed**, including six mocked HTTP callback tests and early-inbox sender tests.
 - Sandbox schema: tracking columns, status constraint, indexes, service-role-only claim and transition RPCs.
 - Sandbox durable callback inbox migration applied; rollback-only tests confirmed terminal callback precedence and invalid-SID rejection, with zero test records left.
-- Rollback-only sandbox transition tests confirmed first update succeeds and stale transition is rejected. This is **sequential contention simulation**, not two simultaneously executing transactions.
+- Sandbox independent-session contention test: two competing claim RPCs returned exactly one true and one false; competing sending→delivered/failed transition RPCs returned exactly one true and one false. Test row removed and zero leftovers verified.
 - Callback handler rejects unsigned requests, malformed/duplicate fields; signed unknown-SID callbacks are persisted to inbox; sender consults inbox after SID persistence.
 - Ambiguous submission timeouts never trigger automatic resends.
 
 ## Still required before any production rollout
-1. **True concurrent** claim and transition test using two independent database sessions; verify exactly one winner and no terminal downgrade.
+1. **Completed in sandbox:** competing independent claim and transition requests verified exactly one winner. Repeat after production schema deployment with feature flag off.
 2. Real signed Twilio callback URL verification behind the deployed reverse proxy (canonical URL, signature, host mismatch, body limits, and provider-specific fields). Mock tests alone do not prove this.
 3. Complete inbox lifecycle: retention/cleanup policy, operator inspection, durable reconciliation worker for callbacks that arrive after the sender's one-time inbox read, and alerts for unresolved states.
 4. Verify RLS/grants, company isolation, opt-outs, and missed-call dedupe race (`job_id IS NULL` currently uses non-atomic lookup/insert).
