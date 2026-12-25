@@ -63,3 +63,12 @@ test("customer text templates include first-contact opt-out", () => {
   assert.match(texts, /Reply STOP to opt out/);
   assert.match(texts, /c\.is_demo/);
 });
+
+test("SMS throttling fails closed if recent-send history cannot be queried", () => {
+  assert.match(texts, /error: recentLookupError/);
+  assert.match(texts, /if \(recentLookupError \|\| count === null\) return false/);
+});
+test("SMS opt-out history lookup failure prevents an unverified send", () => {
+  assert.match(texts, /error: priorLookupError/);
+  assert.match(texts, /if \(priorLookupError \|\| prior === null\) return false/);
+});
