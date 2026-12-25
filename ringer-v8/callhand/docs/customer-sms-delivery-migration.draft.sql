@@ -1,44 +1,47 @@
 -- DRAFT ONLY: customer SMS delivery tracking schema.
--- Do not apply to production until the sender and signed callback are implemented.
--- Apply and verify in an isolated database before rollout.
--- IMPORTANT: Dec 25 inspection found sandbox already has send_state and provider_sid,
--- while production does not. Reconcile these existing sandbox fields and their
--- semantics with delivery_status/twilio_sid before applying this draft anywhere.
--- This draft is NOT a ready-to-run migration against the existing sandbox.
+-- Not applied to production or sandbox. Review existing migrations and deploy
+-- only with the worker and signed Twilio callback in the same release.
+-- Dec 25 inspection: sandbox has send_state (pending/accepted/failed/unknown)
+-- and provider_sid; production lacks both. Preserve existing sandbox data.
+-- Consolidate onto existing send_state/provider_sid, not parallel status columns.
 begin;
 
 alter table public.customer_texts
-  add column if not exists delivery_status text,
-  add column if not exists twilio_sid text,
+  add column if not exists send_state text,
+  add column if not exists provider_sid text,
   add column if not exists attempted_at timestamptz,
   add column if not exists resolved_at timestamptz,
   add column if not exists last_error_code text,
   add column if not exists claim_token uuid,
   add column if not exists claim_expires_at timestamptz;
 
--- Existing insert-first rows may represent accepted, failed, or uncertain sends.
--- Do not mark them as delivered.
-update public.customer_texts
-set delivery_status = 'unknown'
-where delivery_status is null;
+-- Legacy insert-first rows have an indeterminate delivery outcome.
+update public.customer_texts set send_state = 'unknown'
+where send_state is null;
 
+-- Existing sandbox CHECK only supports pending/accepted/failed/unknown.
+-- Explicitly replace it with the expanded transition vocabulary.
 alter table public.customer_texts
-  alter column delivery_status set default 'pending',
-  alter column delivery_status set not null;
-
+  drop constraint if exists customer_texts_send_state_check;
 alter table public.customer_texts
-  add constraint customer_texts_delivery_status_check
-  check (delivery_status in (
+  add constraint customer_texts_send_state_check
+  check (send_state in (
     'pending', 'sending', 'accepted', 'delivered',
     'failed', 'unknown', 'cancelled'
   ));
+alter table public.customer_texts
+  alter column send_state set default 'pending',
+  alter column send_state set not null;
 
-create unique index if not exists customer_texts_twilio_sid_unique
-  on public.customer_texts (twilio_sid) where twilio_sid is not null;
+create unique index if not exists customer_texts_provider_sid_unique
+  on public.customer_texts (provider_sid)
+  where provider_sid is not null;
 
 create index if not exists customer_texts_unresolved_idx
-  on public.customer_texts (company_id, delivery_status, created_at)
-  where delivery_status in ('pending', 'sending', 'unknown', 'failed');
+  on public.customer_texts (company_id, send_state, created_at)
+  where send_state in ('pending', 'sending', 'unknown', 'failed');
 
--- Existing RLS remains unchanged; review grants and policies before rollout.
+-- Still required: atomic worker claim SQL, callback signature verification,
+-- RLS/grants audit, legacy-row reconciliation and integration tests.
+-- Never enable automatic retry of 'unknown' messages.
 commit;
