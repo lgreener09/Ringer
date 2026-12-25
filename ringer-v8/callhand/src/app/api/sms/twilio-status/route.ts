@@ -5,10 +5,14 @@ import { canTransitionSms, type SmsDeliveryStatus } from "@/lib/sms-delivery-sta
 import { mapTwilioSmsStatus } from "@/lib/twilio-sms-status";
 
 /**
- * Draft Twilio SMS delivery callback. Not wired into the Twilio sender yet.
+ * Draft Twilio SMS delivery callback. Sender wiring is sandbox-gated.
  * Uses a configured canonical public URL, not attacker-controlled Host headers.
  */
 export async function POST(req: Request) {
+  if (process.env.RINGER_TRACKED_CUSTOMER_SMS !== "sandbox-only" ||
+      process.env.RINGER_DEPLOYMENT_ENV !== "sandbox") {
+    return NextResponse.json({ error: "disabled" }, { status: 503 });
+  }
   const authToken = process.env.TWILIO_AUTH_TOKEN;
   const base = process.env.TWILIO_SMS_STATUS_CALLBACK_URL;
   const signature = req.headers.get("x-twilio-signature");
