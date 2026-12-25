@@ -11,7 +11,7 @@ const compiled = ts.transpileModule(source, { compilerOptions: {
 }}).outputText;
 const SID = "SM" + "a".repeat(32);
 
-function harness({ enabled = true, claim = true, provider = "sent", reconcile = "sent" } = {}) {
+function harness({ enabled = true, claim = true, provider = "sent", reconcile = "sent", early = null } = {}) {
   const calls = { creates: 0, fetches: 0, claims: 0, transitions: 0, updates: 0 };
   const row = { id: "test-id", to_number: "+14165550123", body: "Test only", send_state: "sending", claim_token: "token" };
   const db = {
@@ -20,9 +20,11 @@ function harness({ enabled = true, claim = true, provider = "sent", reconcile = 
       if (name === "transition_customer_sms") { calls.transitions++; return { data: true, error: null }; }
       throw Error("unexpected RPC: " + name);
     },
-    from: () => ({
+    from: (table) => ({
       select: () => ({
-        eq: () => ({ eq: () => ({ single: async () => ({ data: row, error: null }) }) })
+        eq: () => table === "customer_sms_callback_inbox"
+          ? { maybeSingle: async () => ({ data: early, error: null }) }
+          : { eq: () => ({ single: async () => ({ data: row, error: null }) }) }
       }),
       update: () => ({
         eq: () => ({ eq: () => ({ eq: () => ({
@@ -108,5 +110,25 @@ test("mocked production gate: no claim or provider submission", async () => {
     assert.equal(await h.send(), "skipped");
     assert.equal(h.calls.claims, 0);
     assert.equal(h.calls.creates, 0);
+  } finally { h.restore(); }
+});
+
+test("early delivered callback inbox resolves without provider fetch or resend", async () => {
+  const h = harness({ early: { provider_status: "delivered", error_code: null } });
+  try {
+    assert.equal(await h.send(), "delivered");
+    assert.equal(h.calls.creates, 1);
+    assert.equal(h.calls.fetches, 0);
+    assert.equal(h.calls.transitions, 1);
+  } finally { h.restore(); }
+});
+
+test("early failed callback inbox resolves without provider fetch or resend", async () => {
+  const h = harness({ early: { provider_status: "failed", error_code: "30005" } });
+  try {
+    assert.equal(await h.send(), "failed");
+    assert.equal(h.calls.creates, 1);
+    assert.equal(h.calls.fetches, 0);
+    assert.equal(h.calls.transitions, 1);
   } finally { h.restore(); }
 });
