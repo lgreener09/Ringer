@@ -5,7 +5,7 @@ Status: draft PR #17; **not production-deployed**. Tracked SMS is enabled only w
 Never set these values in production. No paid SMS has been authorized.
 
 ## Verified as of 2026-12-25
-- GitHub Actions run #299: **149 tests passed, 0 failed**, including six mocked HTTP callback tests and early-inbox sender tests.
+- GitHub Actions run #315: **155 tests passed, 0 failed**, including six mocked HTTP callback tests and early-inbox sender tests.
 - Sandbox schema: tracking columns, status constraint, indexes, service-role-only claim and transition RPCs.
 - Sandbox durable callback inbox migration applied; rollback-only tests confirmed terminal callback precedence and invalid-SID rejection, with zero test records left.
 - Sandbox independent-session contention test: two competing claim RPCs returned exactly one true and one false; competing sending→delivered/failed transition RPCs returned exactly one true and one false. Test row removed and zero leftovers verified.
@@ -15,7 +15,7 @@ Never set these values in production. No paid SMS has been authorized.
 ## Still required before any production rollout
 1. **Completed in sandbox:** competing independent claim and transition requests verified exactly one winner. Repeat after production schema deployment with feature flag off.
 2. Real signed Twilio callback URL verification behind the deployed reverse proxy (canonical URL, signature, host mismatch, body limits, and provider-specific fields). Mock tests alone do not prove this.
-3. Complete inbox lifecycle: retention and rotating queue scan are implemented and sandbox-tested. Retention remains operator-triggered; operator inspection, unresolved-state alerts, and Vercel runtime verification are still required. A sandbox-only scheduled reconciliation endpoint exists but is not runtime-verified or enabled.
+3. Complete inbox lifecycle: retention, rotating queue scan, and read-only stale-callback health counters are implemented and sandbox-tested. Retention remains operator-triggered; operator inspection, external alert delivery, and Vercel runtime verification are still required. A sandbox-only scheduled reconciliation endpoint exists but is not runtime-verified or enabled.
 4. Verify RLS/grants, company isolation, opt-outs, and missed-call dedupe race (`job_id IS NULL` currently uses non-atomic lookup/insert).
 5. Review and order production migrations; deploy DB first, app second, with flag **off**; verify rollback plan and observability.
 6. Verify Twilio compliance and messaging configuration; require separate explicit authorization before any paid SMS.
@@ -31,3 +31,11 @@ Never set these values in production. No paid SMS has been authorized.
 - Rollback-only test: one matched 40-day-old delivered callback was removed; an old accepted callback, an unmatched old callback, and a 10-day-old callback were preserved.
 - Rejected cleanup limit 201 and minimum age 29 days. All test inserts rolled back.
 - No automated retention job or customer SMS was run.
+
+## Runtime acceptance checklist (not yet executed)
+1. Deploy the draft branch to an isolated Vercel preview with sandbox Supabase credentials only; confirm `VERCEL_ENV=preview` and no production Twilio credentials.
+2. Without an Authorization header, GET `/api/cron/sms-reconcile` must return 401. With cron authorization but feature flags off, it must return 503.
+3. With all three sandbox-only flags enabled, authenticated GET must return integer `processed`, `unmatched`, `staleUnmatched`, `staleUnknown` fields; verify logs for stale counts and no SMS API calls.
+4. Confirm production environment hard stop returns 503 in automated tests; do not enable the endpoint on production to test this.
+5. Disable `RINGER_SMS_RECONCILE_CRON` immediately after verification; verify endpoint returns 503.
+6. Verify callback canonical URL and Twilio signature through the actual preview proxy with an approved non-paid fixture; no live SMS or production migration.
