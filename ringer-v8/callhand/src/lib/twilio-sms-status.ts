@@ -27,3 +27,9 @@ export function isMatchingSmsCallback(
 ): boolean {
   return signatureVerified && !!expectedSid && expectedSid === callbackSid;
 }
+
+/** A late nonterminal provider event must never reverse a terminal outcome. */
+export function isStaleSmsCallback(current: SmsDeliveryStatus, incoming: SmsDeliveryStatus): boolean {
+  return (current === "delivered" || current === "failed" || current === "cancelled") &&
+    (incoming === "accepted" || incoming === current);
+}
