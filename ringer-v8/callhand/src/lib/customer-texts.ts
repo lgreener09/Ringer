@@ -1,5 +1,6 @@
 import { supabaseAdmin } from "@/lib/supabase/admin";
 import { sendSms, smsConfigured } from "@/lib/notify";
+import { sendTrackedCustomerSms } from "@/lib/tracked-customer-sms";
 import { formatLocal } from "@/lib/scheduling";
 import { getPlan } from "@/lib/plans";
 
@@ -122,15 +123,23 @@ export async function sendCustomerText(c: TextCompany, kind: CustomerTextKind, j
 
   // Insert first: the unique index stops duplicates even if two requests race.
   const aboutStart = kind === "confirmation" || kind === "reminder" ? job?.scheduled_start ?? null : null;
-  const { error } = await db.from("customer_texts").insert({
+  const tracked = process.env.RINGER_TRACKED_CUSTOMER_SMS === "sandbox-only" &&
+    process.env.RINGER_DEPLOYMENT_ENV === "sandbox";
+  const insert = db.from("customer_texts").insert({
     company_id: c.id,
     job_id: job?.id ?? null,
     to_number: to,
     kind,
     about_start: aboutStart,
     body,
+    ...(tracked ? { send_state: "pending" } : {}),
   });
-  if (error) return false; // already sent
-
+  if (tracked) {
+    const { data, error } = await insert.select("id").single();
+    if (error || !data?.id) return false;
+    return (await sendTrackedCustomerSms(data.id)) === "accepted";
+  }
+  const { error } = await insert;
+  if (error) return false; // already recorded
   return (await sendSms(to, body)) === "accepted";
 }
