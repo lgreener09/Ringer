@@ -77,12 +77,14 @@ export async function sendTrackedCustomerSms(id: string): Promise<"accepted" | "
         : ["failed", "undelivered", "canceled"].includes(observed.status) ? "failed"
         : null;
       if (observedStatus) {
-        const { error: reconcileError } = await db.rpc("transition_customer_sms", {
+        const { data: transitioned, error: reconcileError } = await db.rpc("transition_customer_sms", {
           p_id: id, p_from: "accepted", p_to: observedStatus, p_sid: sid,
           p_error_code: observed.errorCode == null ? null : String(observed.errorCode),
         });
         if (reconcileError) return "unknown";
-        return observedStatus;
+        if (transitioned === true) return observedStatus;
+        // A concurrent signed callback may already have advanced the state.
+        return "unknown";
       }
     } catch {
       // A failed read must never trigger another provider submission.
