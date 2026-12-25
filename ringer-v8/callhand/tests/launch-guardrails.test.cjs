@@ -38,3 +38,28 @@ test("customer texts skip demo companies and require configured SMS", () => {
   assert.match(texts, /c\.is_demo\s*\|\|\s*!smsConfigured\(\)/);
   assert.match(texts, /if\s*\(!enabled\(c, kind\)\)/);
 });
+
+test("inactive non-demo lines reject booking tools", () => {
+  assert.match(webhook, /line inactive/);
+  assert.match(webhook, /status:\s*403/);
+});
+test("booking conflicts ask for fresh availability instead of promising a slot", () => {
+  assert.match(webhook, /23P01/);
+  assert.match(webhook, /check_availability again/);
+});
+test("invalid and out-of-hours appointment times are rejected", () => {
+  assert.match(webhook, /Invalid date or time/);
+  assert.match(webhook, /Time outside booking hours/);
+});
+test("call reports require an identified call", () => {
+  assert.match(webhook, /missing call id/);
+  assert.match(webhook, /status:\s*400/);
+});
+test("emergency intake cannot create a scheduled slot", () => {
+  assert.match(webhook, /args\.urgency === "emergency"/);
+  assert.match(webhook, /args\.slot_start = ""/);
+});
+test("customer text templates include first-contact opt-out", () => {
+  assert.match(texts, /Reply STOP to opt out/);
+  assert.match(texts, /c\.is_demo/);
+});
