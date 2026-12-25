@@ -72,3 +72,8 @@ test("SMS opt-out history lookup failure prevents an unverified send", () => {
   assert.match(texts, /error: priorLookupError/);
   assert.match(texts, /if \(priorLookupError \|\| prior === null\) return false/);
 });
+
+test("every service text includes opt-out even when send history is ambiguous", () => {
+  assert.match(texts, /const optOut = " Reply STOP to opt out\."/);
+  assert.doesNotMatch(texts, /firstToNumber \? " Reply STOP to opt out\."/);
+});
