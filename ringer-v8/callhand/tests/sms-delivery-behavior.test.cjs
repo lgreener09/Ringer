@@ -27,7 +27,7 @@ const callback = loadTs("twilio-sms-status.ts");
 test("SMS state transitions enforce the complete permitted transition matrix", () => {
   const expected = {
     pending: ["sending", "cancelled"],
-    sending: ["accepted", "failed", "unknown"],
+    sending: ["accepted", "delivered", "failed", "unknown"],
     accepted: ["delivered", "failed", "unknown"],
     delivered: [],
     failed: [],
