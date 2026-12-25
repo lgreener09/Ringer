@@ -51,16 +51,11 @@ export async function POST(req: Request) {
   if (!canTransitionSms(from, next)) {
     return NextResponse.json({ error: "invalid transition" }, { status: 409 });
   }
-  const { data: updated, error: updateError } = await db.from("customer_texts")
-    .update({
-      send_state: next,
-      ...(next === "delivered" || next === "failed"
-        ? { resolved_at: new Date().toISOString() } : {}),
-      ...(fields.ErrorCode ? { last_error_code: fields.ErrorCode.slice(0, 32) } : {}),
-    })
-    .eq("id", row.id).eq("provider_sid", sid).eq("send_state", from)
-    .select("id").maybeSingle();
+  const { data: updated, error: updateError } = await db.rpc("transition_customer_sms", {
+    p_id: row.id, p_from: from, p_to: next, p_sid: sid,
+    p_error_code: fields.ErrorCode ?? null,
+  });
   if (updateError) return NextResponse.json({ error: "update failed" }, { status: 503 });
-  if (!updated) return NextResponse.json({ error: "concurrent transition" }, { status: 409 });
+  if (updated !== true) return NextResponse.json({ error: "concurrent transition" }, { status: 409 });
   return NextResponse.json({ ok: true });
 }
