@@ -6,13 +6,13 @@ const ts=require("typescript");
 const root=path.join(__dirname,"..");
 const file=fs.readFileSync(path.join(root,"src/app/api/cron/sms-reconcile/route.ts"),"utf8");
 const compiled=ts.transpileModule(file,{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2020}}).outputText;
-function harness({authorized=true,enabled=true,error=false,invalid=false,production=false}={}){
+function harness({authorized=true,enabled=true,error=false,invalid=false,production=false,stale=false,healthError=false}={}){
  const calls={rpc:0};
  const exports={};
  const requireMock=(name)=>{
   if(name==="next/server")return {NextResponse:{json:(body,{status=200}={})=>({body,status})}};
   if(name==="@/lib/cron")return {cronAuthorized:()=>authorized};
-  if(name==="@/lib/supabase/admin")return {supabaseAdmin:()=>({rpc:async(name)=>{calls.rpc++;return error?{data:null,error:new Error("db")}:{data:name==="customer_sms_reconciliation_health"?[{stale_unmatched:0,stale_unknown:0}]:[{processed:invalid?-1:2,unmatched:1}],error:null};}})};
+  if(name==="@/lib/supabase/admin")return {supabaseAdmin:()=>({rpc:async(name)=>{calls.rpc++;return error || (healthError && name==="customer_sms_reconciliation_health")?{data:null,error:new Error("db")}:{data:name==="customer_sms_reconciliation_health"?[{stale_unmatched:stale?3:0,stale_unknown:stale?2:0}]:[{processed:invalid?-1:2,unmatched:1}],error:null};}})};
   throw Error("unexpected import "+name);
  };
  new Function("require","exports",compiled)(requireMock,exports);
@@ -30,3 +30,6 @@ test("reconciliation schedule is present",()=>{const config=JSON.parse(fs.readFi
 test("invalid database counters fail closed",async()=>{const h=harness({invalid:true});try{assert.equal((await h.run()).status,503);}finally{h.restore();}});
 
 test("production Vercel environment denies reconciliation even with flags enabled",async()=>{const h=harness({production:true});try{assert.equal((await h.run()).status,503);assert.equal(h.calls.rpc,0);}finally{h.restore();}});
+
+test("stale SMS counters are returned for operator review",async()=>{const h=harness({stale:true});const original=console.error;const warnings=[];console.error=(...args)=>warnings.push(args);try{const r=await h.run();assert.equal(r.status,200);assert.equal(r.body.staleUnmatched,3);assert.equal(r.body.staleUnknown,2);assert.equal(warnings.length,1);}finally{console.error=original;h.restore();}});
+test("health RPC failure does not claim successful reconciliation",async()=>{const h=harness({healthError:true});try{assert.equal((await h.run()).status,503);assert.equal(h.calls.rpc,2);}finally{h.restore();}});
