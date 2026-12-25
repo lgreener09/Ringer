@@ -11,7 +11,7 @@ begin
   if p_id is null or p_sid is null or p_sid !~ '^SM[[:xdigit:]]{32}$' then return false; end if;
   if p_to not in ('accepted','delivered','failed','unknown') then return false; end if;
   if not (
-    (p_from='sending' and p_to in ('accepted','failed','unknown')) or
+    (p_from='sending' and p_to in ('accepted','delivered','failed','unknown')) or
     (p_from='accepted' and p_to in ('delivered','failed','unknown')) or
     (p_from='unknown' and p_to in ('accepted','delivered','failed'))
   ) then return false; end if;
