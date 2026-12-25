@@ -11,10 +11,6 @@
     {
       "path": "/api/cron/notification-retries",
       "schedule": "* * * * *"
-    },
-    {
-      "path": "/api/cron/sms-reconcile",
-      "schedule": "*/10 * * * *"
     }
   ]
 }
