@@ -70,7 +70,7 @@ export async function sendOwnerSummary(to: string | null | undefined, text: stri
 
 // Outbox reads the original SID on subsequent runs. A network error during
 // creation has an indeterminate outcome, so let the worker escalate it.
-export async function trackedSms(to: string, body: string, sid: string | null) {
+export async function trackedSms(to: string, body: string, sid: string | null, statusCallback?: string) {
   if (sid) return tw().messages(sid).fetch();
-  return tw().messages.create({ from: env("TWILIO_SMS_FROM"), to, body });
+  return tw().messages.create({ from: env("TWILIO_SMS_FROM"), to, body, ...(statusCallback ? { statusCallback } : {}) });
 }
