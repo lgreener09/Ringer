@@ -89,3 +89,25 @@ test("ambiguous SMS submissions cannot be automatically retried", () => {
   assert.match(smsStates, /return status === "unknown"/);
   assert.match(smsStates, /unknown: \["accepted", "delivered", "failed", "cancelled"\]/);
 });
+
+test("SMS transition guard refuses duplicate and out-of-order transitions", () => {
+  assert.match(smsStates, /return allowed\[from\]\.includes\(to\)/);
+  assert.doesNotMatch(smsStates, /return from === to/);
+});
+test("SMS cannot transition directly from pending to delivered", () => {
+  assert.match(smsStates, /pending: \["sending", "cancelled"\]/);
+});
+test("SMS sending requires a provider outcome before delivery", () => {
+  assert.match(smsStates, /sending: \["accepted", "failed", "unknown"\]/);
+});
+test("SMS accepted submissions can be reconciled without resending", () => {
+  assert.match(smsStates, /accepted: \["delivered", "failed", "unknown"\]/);
+});
+test("SMS terminal delivery cannot be reversed", () => {
+  assert.match(smsStates, /delivered: \[\]/);
+  assert.match(smsStates, /failed: \[\]/);
+});
+test("SMS unknown submissions cannot return to pending or sending", () => {
+  assert.match(smsStates, /unknown: \["accepted", "delivered", "failed", "cancelled"\]/);
+  assert.doesNotMatch(smsStates, /unknown: \[[^\]]*"sending"/);
+});
