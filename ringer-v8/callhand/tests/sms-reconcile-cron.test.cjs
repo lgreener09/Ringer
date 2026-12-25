@@ -12,7 +12,7 @@ function harness({authorized=true,enabled=true,error=false,invalid=false,product
  const requireMock=(name)=>{
   if(name==="next/server")return {NextResponse:{json:(body,{status=200}={})=>({body,status})}};
   if(name==="@/lib/cron")return {cronAuthorized:()=>authorized};
-  if(name==="@/lib/supabase/admin")return {supabaseAdmin:()=>({rpc:async()=>{calls.rpc++;return error?{data:null,error:new Error("db")}:{data:[{processed:invalid?-1:2,unmatched:1}],error:null};}})};
+  if(name==="@/lib/supabase/admin")return {supabaseAdmin:()=>({rpc:async(name)=>{calls.rpc++;return error?{data:null,error:new Error("db")}:{data:name==="customer_sms_reconciliation_health"?[{stale_unmatched:0,stale_unknown:0}]:[{processed:invalid?-1:2,unmatched:1}],error:null};}})};
   throw Error("unexpected import "+name);
  };
  new Function("require","exports",compiled)(requireMock,exports);
@@ -23,7 +23,7 @@ function harness({authorized=true,enabled=true,error=false,invalid=false,product
 }
 test("unauthorized cron never accesses DB",async()=>{const h=harness({authorized:false});try{assert.equal((await h.run()).status,401);assert.equal(h.calls.rpc,0);}finally{h.restore();}});
 test("disabled cron never accesses DB",async()=>{const h=harness({enabled:false});try{assert.equal((await h.run()).status,503);assert.equal(h.calls.rpc,0);}finally{h.restore();}});
-test("authorized sandbox cron reports bounded reconciliation",async()=>{const h=harness();try{const r=await h.run();assert.equal(r.status,200);assert.deepEqual(r.body,{processed:2,unmatched:1});assert.equal(h.calls.rpc,1);}finally{h.restore();}});
+test("authorized sandbox cron reports bounded reconciliation",async()=>{const h=harness();try{const r=await h.run();assert.equal(r.status,200);assert.deepEqual(r.body,{processed:2,unmatched:1,staleUnmatched:0,staleUnknown:0});assert.equal(h.calls.rpc,2);}finally{h.restore();}});
 test("database error fails closed",async()=>{const h=harness({error:true});try{assert.equal((await h.run()).status,503);}finally{h.restore();}});
 test("reconciliation schedule is present",()=>{const config=JSON.parse(fs.readFileSync(path.join(root,"vercel.json"),"utf8"));assert.ok(config.crons.some(c=>c.path==="/api/cron/sms-reconcile"&&c.schedule==="*/10 * * * *"));});
 
