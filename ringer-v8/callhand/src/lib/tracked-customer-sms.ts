@@ -75,6 +75,19 @@ export async function sendTrackedCustomerSms(id: string): Promise<"accepted" | "
   // This is a read-only provider fetch, never a second SMS creation.
   if (sid && status === "accepted") {
     try {
+      // First consume any signed callback saved before provider_sid existed.
+      const { data: early, error: earlyError } = await db.from("customer_sms_callback_inbox")
+        .select("provider_status,error_code").eq("provider_sid", sid).maybeSingle();
+      if (earlyError) return "unknown";
+      if (early && (early.provider_status === "delivered" || early.provider_status === "failed")) {
+        const { data: transitioned, error: transitionError } = await db.rpc("transition_customer_sms", {
+          p_id: id, p_from: "accepted", p_to: early.provider_status, p_sid: sid,
+          p_error_code: early.error_code,
+        });
+        if (transitionError || transitioned !== true) return "unknown";
+        return early.provider_status;
+      }
+      // A read-only provider fetch covers callbacks racing the inbox lookup.
       const observed = await trackedSms(row.to_number, row.body, sid);
       const observedStatus = observed.status === "delivered" ? "delivered"
         : ["failed", "undelivered", "canceled"].includes(observed.status) ? "failed"
