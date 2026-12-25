@@ -69,10 +69,11 @@ function firstName(n: string | null | undefined) {
 }
 
 /** The message text for each kind. Kept short: one SMS segment where possible. */
-export function textBody(c: TextCompany, kind: CustomerTextKind, job?: TextJob, firstToNumber = false): string {
+export function textBody(c: TextCompany, kind: CustomerTextKind, job?: TextJob, _firstToNumber = false): string {
   const hi = `Hi${firstName(job?.customerName)},`;
   const when = job?.scheduled_start ? formatLocal(job.scheduled_start, c.timezone) : "";
-  const optOut = firstToNumber ? " Reply STOP to opt out." : "";
+  // Insert-first deduplication records do not prove delivery. Always include opt-out.
+  const optOut = " Reply STOP to opt out.";
   switch (kind) {
     case "confirmation":
       return `${hi} you're booked with ${c.name} for ${when}${job?.address ? ` at ${job.address}` : ""}. To change it, just call us.${optOut}`;
