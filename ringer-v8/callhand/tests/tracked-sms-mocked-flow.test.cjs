@@ -11,7 +11,7 @@ const compiled = ts.transpileModule(source, { compilerOptions: {
 }}).outputText;
 const SID = "SM" + "a".repeat(32);
 
-function harness({ enabled = true, claim = true, provider = "sent", reconcile = "sent", early = null } = {}) {
+function harness({ enabled = true, claim = true, provider = "sent", reconcile = "sent", early = null, production = false } = {}) {
   const calls = { creates: 0, fetches: 0, claims: 0, transitions: 0, updates: 0 };
   const row = { id: "test-id", to_number: "+14165550123", body: "Test only", send_state: "sending", claim_token: "token" };
   const db = {
@@ -52,10 +52,12 @@ function harness({ enabled = true, claim = true, provider = "sent", reconcile = 
   const prior = {
     RINGER_TRACKED_CUSTOMER_SMS: process.env.RINGER_TRACKED_CUSTOMER_SMS,
     RINGER_DEPLOYMENT_ENV: process.env.RINGER_DEPLOYMENT_ENV,
-    TWILIO_SMS_STATUS_CALLBACK_URL: process.env.TWILIO_SMS_STATUS_CALLBACK_URL
+    TWILIO_SMS_STATUS_CALLBACK_URL: process.env.TWILIO_SMS_STATUS_CALLBACK_URL,
+    VERCEL_ENV: process.env.VERCEL_ENV
   };
   process.env.RINGER_TRACKED_CUSTOMER_SMS = enabled ? "sandbox-only" : "off";
   process.env.RINGER_DEPLOYMENT_ENV = "sandbox";
+  process.env.VERCEL_ENV = production ? "production" : "preview";
   process.env.TWILIO_SMS_STATUS_CALLBACK_URL = "https://sandbox.example.test/api/sms/twilio-status";
   return {
     calls, send: () => exports.sendTrackedCustomerSms("test-id"),
@@ -130,5 +132,15 @@ test("early failed callback inbox resolves without provider fetch or resend", as
     assert.equal(h.calls.creates, 1);
     assert.equal(h.calls.fetches, 0);
     assert.equal(h.calls.transitions, 1);
+  } finally { h.restore(); }
+});
+
+test("Vercel production hard-stop blocks tracked SMS even with sandbox flags", async () => {
+  const h = harness({ production: true });
+  try {
+    assert.equal(await h.send(), "skipped");
+    assert.equal(h.calls.claims, 0);
+    assert.equal(h.calls.creates, 0);
+    assert.equal(h.calls.fetches, 0);
   } finally { h.restore(); }
 });
