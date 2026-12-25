@@ -25,7 +25,7 @@ test("unauthorized cron never accesses DB",async()=>{const h=harness({authorized
 test("disabled cron never accesses DB",async()=>{const h=harness({enabled:false});try{assert.equal((await h.run()).status,503);assert.equal(h.calls.rpc,0);}finally{h.restore();}});
 test("authorized sandbox cron reports bounded reconciliation",async()=>{const h=harness();try{const r=await h.run();assert.equal(r.status,200);assert.deepEqual(r.body,{processed:2,unmatched:1,staleUnmatched:0,staleUnknown:0});assert.equal(h.calls.rpc,2);}finally{h.restore();}});
 test("database error fails closed",async()=>{const h=harness({error:true});try{assert.equal((await h.run()).status,503);}finally{h.restore();}});
-test("reconciliation schedule is present",()=>{const config=JSON.parse(fs.readFileSync(path.join(root,"vercel.json"),"utf8"));assert.ok(config.crons.some(c=>c.path==="/api/cron/sms-reconcile"&&c.schedule==="*/10 * * * *"));});
+test("SMS reconciliation is not scheduled before runtime approval",()=>{const config=JSON.parse(fs.readFileSync(path.join(root,"vercel.json"),"utf8"));assert.ok(!config.crons.some(c=>c.path==="/api/cron/sms-reconcile"));});
 
 test("invalid database counters fail closed",async()=>{const h=harness({invalid:true});try{assert.equal((await h.run()).status,503);}finally{h.restore();}});
 
