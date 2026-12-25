@@ -6,7 +6,7 @@ const ts=require("typescript");
 const root=path.join(__dirname,"..");
 const file=fs.readFileSync(path.join(root,"src/app/api/cron/sms-reconcile/route.ts"),"utf8");
 const compiled=ts.transpileModule(file,{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2020}}).outputText;
-function harness({authorized=true,enabled=true,error=false,invalid=false}={}){
+function harness({authorized=true,enabled=true,error=false,invalid=false,production=false}={}){
  const calls={rpc:0};
  const exports={};
  const requireMock=(name)=>{
@@ -16,9 +16,9 @@ function harness({authorized=true,enabled=true,error=false,invalid=false}={}){
   throw Error("unexpected import "+name);
  };
  new Function("require","exports",compiled)(requireMock,exports);
- const keys=["RINGER_TRACKED_CUSTOMER_SMS","RINGER_DEPLOYMENT_ENV","RINGER_SMS_RECONCILE_CRON"];
+ const keys=["RINGER_TRACKED_CUSTOMER_SMS","RINGER_DEPLOYMENT_ENV","RINGER_SMS_RECONCILE_CRON","VERCEL_ENV"];
  const old=Object.fromEntries(keys.map(k=>[k,process.env[k]]));
- Object.assign(process.env,{RINGER_TRACKED_CUSTOMER_SMS:enabled?"sandbox-only":"off",RINGER_DEPLOYMENT_ENV:"sandbox",RINGER_SMS_RECONCILE_CRON:"enabled"});
+ Object.assign(process.env,{RINGER_TRACKED_CUSTOMER_SMS:enabled?"sandbox-only":"off",RINGER_DEPLOYMENT_ENV:"sandbox",RINGER_SMS_RECONCILE_CRON:"enabled",VERCEL_ENV:production?"production":"preview"});
  return {calls,run:()=>exports.GET(new Request("https://sandbox.example.test/api/cron/sms-reconcile")),restore:()=>{for(const [k,v] of Object.entries(old)){if(v===undefined)delete process.env[k];else process.env[k]=v;}}};
 }
 test("unauthorized cron never accesses DB",async()=>{const h=harness({authorized:false});try{assert.equal((await h.run()).status,401);assert.equal(h.calls.rpc,0);}finally{h.restore();}});
@@ -28,3 +28,5 @@ test("database error fails closed",async()=>{const h=harness({error:true});try{a
 test("reconciliation schedule is present",()=>{const config=JSON.parse(fs.readFileSync(path.join(root,"vercel.json"),"utf8"));assert.ok(config.crons.some(c=>c.path==="/api/cron/sms-reconcile"&&c.schedule==="*/10 * * * *"));});
 
 test("invalid database counters fail closed",async()=>{const h=harness({invalid:true});try{assert.equal((await h.run()).status,503);}finally{h.restore();}});
+
+test("production Vercel environment denies reconciliation even with flags enabled",async()=>{const h=harness({production:true});try{assert.equal((await h.run()).status,503);assert.equal(h.calls.rpc,0);}finally{h.restore();}});
