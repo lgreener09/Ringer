@@ -9,7 +9,8 @@ import { trackedSms, smsConfigured } from "@/lib/notify";
 export async function sendTrackedCustomerSms(id: string): Promise<"accepted" | "delivered" | "failed" | "unknown" | "skipped"> {
   // Defense in depth: direct callers must not bypass the sandbox gate.
   if (process.env.RINGER_TRACKED_CUSTOMER_SMS !== "sandbox-only" ||
-      process.env.RINGER_DEPLOYMENT_ENV !== "sandbox") return "skipped";
+      process.env.RINGER_DEPLOYMENT_ENV !== "sandbox" ||
+      process.env.VERCEL_ENV === "production") return "skipped";
   if (!smsConfigured()) return "skipped";
   const callbackUrl = process.env.TWILIO_SMS_STATUS_CALLBACK_URL;
   if (!callbackUrl) return "skipped";
