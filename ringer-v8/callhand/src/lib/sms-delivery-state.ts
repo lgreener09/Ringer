@@ -14,7 +14,7 @@ export type SmsDeliveryStatus =
 
 const allowed: Readonly<Record<SmsDeliveryStatus, readonly SmsDeliveryStatus[]>> = {
   pending: ["sending", "cancelled"],
-  sending: ["accepted", "failed", "unknown"],
+  sending: ["accepted", "delivered", "failed", "unknown"],
   accepted: ["delivered", "failed", "unknown"],
   delivered: [],
   failed: [],
