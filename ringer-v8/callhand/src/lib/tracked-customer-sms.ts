@@ -46,7 +46,7 @@ export async function sendTrackedCustomerSms(id: string): Promise<"accepted" | "
     const result = await trackedSms(row.to_number, row.body, null, callbackUrl);
     sid = result.sid ?? null;
     status = ["failed", "undelivered", "canceled"].includes(result.status)
-      ? "failed" : sid ? "accepted" : "unknown";
+      ? "failed" : sid && /^SM[a-f0-9]{32}$/i.test(sid) ? "accepted" : "unknown";
     errorCode = result.errorCode == null ? null : String(result.errorCode);
   } catch (error) {
     // Network timeouts may occur after provider acceptance. Never auto-retry.
