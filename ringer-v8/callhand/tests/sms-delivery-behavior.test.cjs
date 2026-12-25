@@ -68,3 +68,13 @@ test("SMS callback must be signature verified and SID matched", () => {
   assert.equal(callback.isMatchingSmsCallback(null, "SM123", true), false);
   assert.equal(callback.isMatchingSmsCallback("SM123", null, true), false);
 });
+
+test("late accepted callbacks cannot downgrade terminal SMS states", () => {
+  for (const terminal of ["delivered", "failed", "cancelled"]) {
+    assert.equal(callback.isStaleSmsCallback(terminal, "accepted"), true);
+    assert.equal(callback.isStaleSmsCallback(terminal, terminal), true);
+    assert.equal(states.canTransitionSms(terminal, "accepted"), false);
+  }
+  assert.equal(callback.isStaleSmsCallback("accepted", "delivered"), false);
+  assert.equal(callback.isStaleSmsCallback("failed", "delivered"), false);
+});
