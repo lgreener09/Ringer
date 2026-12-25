@@ -67,5 +67,27 @@ export async function sendTrackedCustomerSms(id: string): Promise<"accepted" | "
     // Twilio may have accepted this message even if persistence failed.
     return "unknown";
   }
+  // A Twilio callback may have arrived before provider_sid was persisted.
+  // Re-read provider status once after persistence to close that timing gap.
+  // This is a read-only provider fetch, never a second SMS creation.
+  if (sid && status === "accepted") {
+    try {
+      const observed = await trackedSms(row.to_number, row.body, sid);
+      const observedStatus = observed.status === "delivered" ? "delivered"
+        : ["failed", "undelivered", "canceled"].includes(observed.status) ? "failed"
+        : null;
+      if (observedStatus) {
+        const { error: reconcileError } = await db.rpc("transition_customer_sms", {
+          p_id: id, p_from: "accepted", p_to: observedStatus, p_sid: sid,
+          p_error_code: observed.errorCode == null ? null : String(observed.errorCode),
+        });
+        if (reconcileError) return "unknown";
+        return observedStatus;
+      }
+    } catch {
+      // A failed read must never trigger another provider submission.
+      return "unknown";
+    }
+  }
   return status;
 }
