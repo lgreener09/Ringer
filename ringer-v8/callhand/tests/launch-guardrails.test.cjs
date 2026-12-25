@@ -111,3 +111,16 @@ test("SMS unknown submissions cannot return to pending or sending", () => {
   assert.match(smsStates, /unknown: \["accepted", "delivered", "failed", "cancelled"\]/);
   assert.doesNotMatch(smsStates, /unknown: \[[^\]]*"sending"/);
 });
+
+const smsCallback = read("lib/twilio-sms-status.ts");
+test("Twilio sent is accepted, not delivered", () => {
+  assert.match(smsCallback, /case "sent":[\s\S]*?return "accepted"/);
+  assert.match(smsCallback, /case "delivered":[\s\S]*?return "delivered"/);
+});
+test("Twilio failed and undelivered statuses map to failed", () => {
+  assert.match(smsCallback, /case "undelivered":/);
+  assert.match(smsCallback, /return "failed"/);
+});
+test("Twilio callback requires signature verification and exact SID match", () => {
+  assert.match(smsCallback, /signatureVerified && !!expectedSid && expectedSid === callbackSid/);
+});
