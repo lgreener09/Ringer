@@ -98,7 +98,7 @@ test("SMS cannot transition directly from pending to delivered", () => {
   assert.match(smsStates, /pending: \["sending", "cancelled"\]/);
 });
 test("SMS sending may receive a verified immediate delivery callback", () => {
-  assert.match(smsStates, /sending: \["accepted", "failed", "unknown"\]/);
+  assert.match(smsStates, /sending: \["accepted", "delivered", "failed", "unknown"\]/);
 });
 test("SMS accepted submissions can be reconciled without resending", () => {
   assert.match(smsStates, /accepted: \["delivered", "failed", "unknown"\]/);
