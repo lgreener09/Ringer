@@ -37,3 +37,18 @@ test("post-persistence reconciliation fetches provider SID without creating agai
   assert.match(source, /transition_customer_sms/);
   assert.match(source, /transitioned === true/);
 });
+
+test("signed callback uses atomic transition and fails closed outside sandbox", () => {
+  const source = fs.readFileSync(path.join(__dirname, "..", "src", "app", "api", "sms", "twilio-status", "route.ts"), "utf8");
+  assert.match(source, /RINGER_DEPLOYMENT_ENV !== "sandbox"/);
+  assert.match(source, /transition_customer_sms/);
+  assert.match(source, /updated !== true/);
+  assert.match(source, /validateRequest/);
+});
+
+test("tracked SMS rejects malformed provider SID and cannot auto-resend", () => {
+  const source = read("tracked-customer-sms.ts");
+  assert.match(source, /\^SM\[a-f0-9\]\{32\}\$/i);
+  assert.match(source, /claim_customer_sms/);
+  assert.doesNotMatch(source, /sendSms\(/);
+});
