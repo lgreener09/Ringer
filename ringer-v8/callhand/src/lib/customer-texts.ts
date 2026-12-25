@@ -105,22 +105,26 @@ export async function sendCustomerText(c: TextCompany, kind: CustomerTextKind, j
   // Missed-call text-back: at most one per number per 24 hours.
   if (kind === "missed_call") {
     const since = new Date(Date.now() - 24 * 3600_000).toISOString();
-    const { count } = await db
+    const { count, error: recentLookupError } = await db
       .from("customer_texts")
       .select("id", { count: "exact", head: true })
       .eq("company_id", c.id)
       .eq("to_number", to)
       .gte("created_at", since);
-    if ((count ?? 0) > 0) return false;
+    // If the throttle lookup fails, fail closed rather than risk repeat texts.
+    if (recentLookupError || count === null) return false;
+    if (count > 0) return false;
   }
 
   // Has this number had a text from this shop before? If not, include the opt-out line.
-  const { count: prior } = await db
+  const { count: prior, error: priorLookupError } = await db
     .from("customer_texts")
     .select("id", { count: "exact", head: true })
     .eq("company_id", c.id)
     .eq("to_number", to);
-  const body = textBody(c, kind, job ?? undefined, (prior ?? 0) === 0);
+  // Unknown history must not silently bypass opt-out and deduplication checks.
+  if (priorLookupError || prior === null) return false;
+  const body = textBody(c, kind, job ?? undefined, prior === 0);
 
   // Insert first: the unique index stops duplicates even if two requests race.
   const aboutStart = kind === "confirmation" || kind === "reminder" ? job?.scheduled_start ?? null : null;
