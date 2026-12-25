@@ -6,7 +6,7 @@ import { trackedSms, smsConfigured } from "@/lib/notify";
  * until matching schema and claim RPC have been deployed and verified.
  * The database row must already exist in 'pending' state.
  */
-export async function sendTrackedCustomerSms(id: string): Promise<"accepted" | "failed" | "unknown" | "skipped"> {
+export async function sendTrackedCustomerSms(id: string): Promise<"accepted" | "delivered" | "failed" | "unknown" | "skipped"> {
   // Defense in depth: direct callers must not bypass the sandbox gate.
   if (process.env.RINGER_TRACKED_CUSTOMER_SMS !== "sandbox-only" ||
       process.env.RINGER_DEPLOYMENT_ENV !== "sandbox") return "skipped";
