@@ -47,7 +47,15 @@ export async function POST(req: Request) {
   const { data: row, error } = await db.from("customer_texts")
     .select("id,send_state,provider_sid").eq("provider_sid", sid).maybeSingle();
   if (error) return NextResponse.json({ error: "lookup failed" }, { status: 503 });
-  if (!row) return NextResponse.json({ error: "message not registered" }, { status: 409 });
+  if (!row) {
+    // A signed callback can race ahead of the sender's provider SID update.
+    // Store it durably for the sender/reconciler instead of dropping it.
+    const { data: recorded, error: inboxError } = await db.rpc("record_customer_sms_callback", {
+      p_sid: sid, p_status: next, p_error: fields.ErrorCode ?? null,
+    });
+    if (inboxError || recorded !== true) return NextResponse.json({ error: "inbox unavailable" }, { status: 503 });
+    return NextResponse.json({ ok: true, deferred: true });
+  }
   const from = row.send_state as SmsDeliveryStatus;
   if (from === next || isStaleSmsCallback(from, next)) return NextResponse.json({ ok: true });
   if (!canTransitionSms(from, next)) {
