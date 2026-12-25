@@ -2,7 +2,7 @@ import twilio from "twilio";
 import { NextResponse } from "next/server";
 import { supabaseAdmin } from "@/lib/supabase/admin";
 import { canTransitionSms, type SmsDeliveryStatus } from "@/lib/sms-delivery-state";
-import { mapTwilioSmsStatus } from "@/lib/twilio-sms-status";
+import { mapTwilioSmsStatus, isStaleSmsCallback } from "@/lib/twilio-sms-status";
 
 /**
  * Draft Twilio SMS delivery callback. Sender wiring is sandbox-gated.
@@ -49,7 +49,7 @@ export async function POST(req: Request) {
   if (error) return NextResponse.json({ error: "lookup failed" }, { status: 503 });
   if (!row) return NextResponse.json({ error: "message not registered" }, { status: 409 });
   const from = row.send_state as SmsDeliveryStatus;
-  if (from === next) return NextResponse.json({ ok: true });
+  if (from === next || isStaleSmsCallback(from, next)) return NextResponse.json({ ok: true });
   if (!canTransitionSms(from, next)) {
     return NextResponse.json({ error: "invalid transition" }, { status: 409 });
   }
