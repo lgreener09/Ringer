@@ -44,7 +44,7 @@ export async function sendTrackedCustomerSms(id: string): Promise<"accepted" | "
   let errorCode: string | null = null;
   try {
     const result = await trackedSms(row.to_number, row.body, null, callbackUrl);
-    sid = result.sid ?? null;
+    sid = result.sid && /^SM[a-f0-9]{32}$/i.test(result.sid) ? result.sid : null;
     status = ["failed", "undelivered", "canceled"].includes(result.status)
       ? "failed" : sid && /^SM[a-f0-9]{32}$/i.test(sid) ? "accepted" : "unknown";
     errorCode = result.errorCode == null ? null : String(result.errorCode);
