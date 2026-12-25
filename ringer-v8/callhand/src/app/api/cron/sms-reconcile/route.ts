@@ -16,6 +16,13 @@ export async function GET(req: Request) {
       return NextResponse.json({ error: "reconciliation unavailable" }, { status: 503 });
     }
     const result = data[0] as { processed: number; unmatched: number };
+    if (!Number.isSafeInteger(result.processed) || result.processed < 0 ||
+        !Number.isSafeInteger(result.unmatched) || result.unmatched < 0) {
+      return NextResponse.json({ error: "invalid reconciliation result" }, { status: 503 });
+    }
+    if (result.unmatched > 0) {
+      console.warn("SMS reconciliation has unmatched callbacks", { count: result.unmatched });
+    }
     return NextResponse.json({ processed: result.processed, unmatched: result.unmatched });
   } catch {
     console.error("SMS reconciliation cron failed");
