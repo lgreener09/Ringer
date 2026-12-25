@@ -7,7 +7,8 @@ export async function GET(req: Request) {
   if (!cronAuthorized(req)) return NextResponse.json({ error: "unauthorized" }, { status: 401 });
   if (process.env.RINGER_TRACKED_CUSTOMER_SMS !== "sandbox-only" ||
       process.env.RINGER_DEPLOYMENT_ENV !== "sandbox" ||
-      process.env.RINGER_SMS_RECONCILE_CRON !== "enabled") {
+      process.env.RINGER_SMS_RECONCILE_CRON !== "enabled" ||
+      process.env.VERCEL_ENV === "production") {
     return NextResponse.json({ error: "disabled" }, { status: 503 });
   }
   try {
