@@ -22,6 +22,6 @@ test("callback rejects missing or invalid signatures and unknown SIDs", () => {
   const route = read("app/api/sms/twilio-status/route.ts");
   assert.match(route, /twilio\.validateRequest\(authToken, signature, base, fields\)/);
   assert.match(route, /eq\("provider_sid", sid\)/);
-  assert.match(route, /eq\("send_state", from\)/);
+  assert.match(route, /transition_customer_sms/);
   assert.match(route, /canTransitionSms\(from, next\)/);
 });
