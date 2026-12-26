@@ -52,3 +52,43 @@ test("tracked SMS rejects malformed provider SID and cannot auto-resend", () => 
   assert.match(source, /claim_customer_sms/);
   assert.doesNotMatch(source, /sendSms\(/);
 });
+
+test("customer SMS wrapper accepts delivered outcomes and refuses production sandbox mismatch", async () => {
+  const ts = require("typescript");
+  const compiled = ts.transpileModule(read("customer-texts.ts"), {
+    compilerOptions: {module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2020}
+  }).outputText;
+  let inserts = 0, trackedCalls = 0, legacyCalls = 0;
+  const db = {from: () => ({insert: () => {
+    inserts++;
+    return {select: () => ({single: async () => ({data:{id:"test-id"},error:null})})};
+  }})};
+  const mocks = {
+    "@/lib/supabase/admin": {supabaseAdmin:()=>db},
+    "@/lib/notify": {smsConfigured:()=>true,sendSms:async()=>{legacyCalls++;return "accepted";}},
+    "@/lib/tracked-customer-sms": {sendTrackedCustomerSms:async()=>{trackedCalls++;return "delivered";}},
+    "@/lib/scheduling": {formatLocal:()=> "Monday at 8 AM"},
+    "@/lib/plans": {getPlan:()=>({features:{customerTexts:true}})}
+  };
+  const exports = {};
+  new Function("require","exports",compiled)(name => {
+    if (!(name in mocks)) throw Error("unexpected dependency "+name);
+    return mocks[name];
+  },exports);
+  const keys = ["RINGER_TRACKED_CUSTOMER_SMS","RINGER_DEPLOYMENT_ENV","VERCEL_ENV"];
+  const previous = Object.fromEntries(keys.map(k=>[k,process.env[k]]));
+  try {
+    Object.assign(process.env,{RINGER_TRACKED_CUSTOMER_SMS:"sandbox-only",RINGER_DEPLOYMENT_ENV:"sandbox",VERCEL_ENV:"preview"});
+    const company = {id:"test-company",name:"Test Plumbing",plan:"test",timezone:"America/Toronto"};
+    const job = {id:"test-job",scheduled_start:"2026-12-28T13:00:00Z",customerPhone:"+14165550123"};
+    assert.equal(await exports.sendCustomerText(company,"confirmation",job),true);
+    assert.deepEqual([inserts,trackedCalls,legacyCalls],[1,1,0]);
+    process.env.VERCEL_ENV = "production";
+    assert.equal(await exports.sendCustomerText(company,"confirmation",job),false);
+    assert.deepEqual([inserts,trackedCalls,legacyCalls],[1,1,0]);
+  } finally {
+    for(const [key,value] of Object.entries(previous)) {
+      if(value===undefined) delete process.env[key]; else process.env[key]=value;
+    }
+  }
+});
