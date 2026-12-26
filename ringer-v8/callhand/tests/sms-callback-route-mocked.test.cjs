@@ -15,7 +15,7 @@ new Function("module","exports",compile("lib/twilio-sms-status.ts"))(status,stat
 const states = {exports:{}};
 new Function("module","exports",compile("lib/sms-delivery-state.ts"))(states,states.exports);
 const SID = "SM"+"a".repeat(32);
-function harness({valid=true,known=false,current="accepted",next="delivered",rpcSuccess=true}={}) {
+function harness({valid=true,known=false,current="accepted",next="delivered",rpcSuccess=true,production=false}={}) {
  const calls={inbox:0,transition:0};
  const db={
    from:()=>({select:()=>({eq:()=>({maybeSingle:async()=>({data:known?{id:"test",send_state:current,provider_sid:SID}:null,error:null})})})}),
@@ -35,13 +35,13 @@ function harness({valid=true,known=false,current="accepted",next="delivered",rpc
   throw Error("unexpected import "+name);
  };
  new Function("require","exports",compile("app/api/sms/twilio-status/route.ts"))(requireMock,exports);
- const prior=Object.fromEntries(["RINGER_TRACKED_CUSTOMER_SMS","RINGER_DEPLOYMENT_ENV","TWILIO_AUTH_TOKEN","TWILIO_SMS_STATUS_CALLBACK_URL"].map(k=>[k,process.env[k]]));
- Object.assign(process.env,{RINGER_TRACKED_CUSTOMER_SMS:"sandbox-only",RINGER_DEPLOYMENT_ENV:"sandbox",TWILIO_AUTH_TOKEN:"test",TWILIO_SMS_STATUS_CALLBACK_URL:"https://sandbox.example.test/api/sms/twilio-status"});
+ const prior=Object.fromEntries(["RINGER_TRACKED_CUSTOMER_SMS","RINGER_DEPLOYMENT_ENV","TWILIO_AUTH_TOKEN","TWILIO_SMS_STATUS_CALLBACK_URL","VERCEL_ENV"].map(k=>[k,process.env[k]]));
+ Object.assign(process.env,{RINGER_TRACKED_CUSTOMER_SMS:"sandbox-only",RINGER_DEPLOYMENT_ENV:"sandbox",TWILIO_AUTH_TOKEN:"test",TWILIO_SMS_STATUS_CALLBACK_URL:"https://sandbox.example.test/api/sms/twilio-status",VERCEL_ENV:production?"production":"preview"});
  return {
   calls,
-  async send(raw="MessageSid="+SID+"&MessageStatus="+next) {
+  async send(raw="MessageSid="+SID+"&MessageStatus="+next, contentType="application/x-www-form-urlencoded") {
    return exports.POST(new Request("https://sandbox.example.test/api/sms/twilio-status",{
-    method:"POST",headers:{"content-type":"application/x-www-form-urlencoded","x-twilio-signature":"mock"},body:raw
+    method:"POST",headers:{"content-type":contentType,"x-twilio-signature":"mock"},body:raw
    }));
   },
   restore(){for(const [k,v] of Object.entries(prior)){if(v===undefined)delete process.env[k];else process.env[k]=v;}}
@@ -64,4 +64,19 @@ test("late accepted callback is acknowledged without downgrading delivered",asyn
 });
 test("unavailable inbox fails closed rather than losing callback",async()=>{
  const h=harness({rpcSuccess:false});try{assert.equal((await h.send()).status,503);assert.equal(h.calls.inbox,1);}finally{h.restore();}
+});
+
+test("production callback hard-stop prevents database writes even with sandbox flags",async()=>{
+ const h=harness({production:true});try{assert.equal((await h.send()).status,503);assert.deepEqual(h.calls,{inbox:0,transition:0});}finally{h.restore();}
+});
+test("callback byte limit rejects multibyte payload without declared content-length",async()=>{
+ const h=harness();try{assert.equal((await h.send("MessageSid="+SID+"&MessageStatus=delivered&extra="+"é".repeat(4100))).status,413);assert.deepEqual(h.calls,{inbox:0,transition:0});}finally{h.restore();}
+});
+test("callback accepts form charset parameter but rejects lookalike media type",async()=>{
+ const h=harness();try{
+  assert.equal((await h.send(undefined,"application/x-www-form-urlencoded-malicious")).status,415);
+  assert.deepEqual(h.calls,{inbox:0,transition:0});
+  assert.equal((await h.send(undefined,"application/x-www-form-urlencoded; charset=utf-8")).status,200);
+  assert.equal(h.calls.inbox,1);
+ }finally{h.restore();}
 });
