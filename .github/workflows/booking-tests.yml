@@ -7,6 +7,7 @@ on:
       - 'ringer-v8/callhand/tests/**'
       - 'ringer-v8/callhand/ops/**'
       - 'ringer-v8/callhand/package.json'
+      - 'ringer-v8/callhand/package-lock.json'
       - '.github/workflows/booking-tests.yml'
   pull_request:
     paths:
@@ -15,6 +16,7 @@ on:
       - 'ringer-v8/callhand/tests/**'
       - 'ringer-v8/callhand/ops/**'
       - 'ringer-v8/callhand/package.json'
+      - 'ringer-v8/callhand/package-lock.json'
       - '.github/workflows/booking-tests.yml'
 permissions:
   contents: read
@@ -33,6 +35,14 @@ jobs:
         with:
           node-version: '24'
       - run: npm ci
+      # Report both dependency scopes while existing findings are reviewed.
+      # Informational for now; do not suppress the audit output or skip regression tests.
+      - name: Audit production dependencies
+        continue-on-error: true
+        run: npm audit --omit=dev --json
+      - name: Audit all dependencies
+        continue-on-error: true
+        run: npm audit --json
       - run: npm run typecheck
       - run: npm test
       - name: Install age for synthetic backup verification
