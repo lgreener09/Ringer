@@ -92,3 +92,49 @@ test("customer SMS wrapper accepts delivered outcomes and refuses production san
     }
   }
 });
+
+test("tracked missed-call requests reserve atomically, fail closed and never fall back", async () => {
+  const ts = require("typescript");
+  const compiled = ts.transpileModule(read("customer-texts.ts"), {
+    compilerOptions: {module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2020}
+  }).outputText;
+  const calls = {rpc:0,tracked:0,legacy:0};
+  let response = {data:"reserved-test-id",error:null};
+  const db = {rpc:async(name,args)=>{
+    calls.rpc++;
+    assert.equal(name,"reserve_missed_call_sms");
+    assert.equal(args.p_company_id,"test-company");
+    assert.equal(args.p_to,"416-555-0186");
+    assert.match(args.p_body,/Reply STOP to opt out/);
+    return response;
+  },from:()=>{throw Error("tracked missed call must not use non-atomic path");}};
+  const mocks = {
+    "@/lib/supabase/admin":{supabaseAdmin:()=>db},
+    "@/lib/notify":{smsConfigured:()=>true,sendSms:async()=>{calls.legacy++;throw Error("unexpected legacy send");}},
+    "@/lib/tracked-customer-sms":{sendTrackedCustomerSms:async(id)=>{assert.equal(id,"reserved-test-id");calls.tracked++;return "accepted";}},
+    "@/lib/scheduling":{formatLocal:()=>""},
+    "@/lib/plans":{getPlan:()=>({features:{missedCallTextBack:true}})}
+  };
+  const exports={};
+  new Function("require","exports",compiled)(name=>{if(!(name in mocks))throw Error(name);return mocks[name];},exports);
+  const keys=["RINGER_TRACKED_CUSTOMER_SMS","RINGER_DEPLOYMENT_ENV","VERCEL_ENV"];
+  const previous=Object.fromEntries(keys.map(k=>[k,process.env[k]]));
+  try {
+    Object.assign(process.env,{RINGER_TRACKED_CUSTOMER_SMS:"sandbox-only",RINGER_DEPLOYMENT_ENV:"sandbox",VERCEL_ENV:"preview"});
+    const c={id:"test-company",name:"Test Plumbing",plan:"pro",timezone:"America/Toronto"};
+    const send=()=>exports.sendCustomerText(c,"missed_call",null,"416-555-0186");
+    assert.equal(await send(),true);
+    response={data:null,error:null};
+    assert.equal(await send(),false);
+    response={data:null,error:{message:"not available"}};
+    assert.equal(await send(),false);
+    assert.deepEqual(calls,{rpc:3,tracked:1,legacy:0});
+    process.env.VERCEL_ENV="production";
+    assert.equal(await send(),false);
+    assert.deepEqual(calls,{rpc:3,tracked:1,legacy:0});
+  } finally {
+    for(const [key,value] of Object.entries(previous)) {
+      if(value===undefined) delete process.env[key]; else process.env[key]=value;
+    }
+  }
+});
