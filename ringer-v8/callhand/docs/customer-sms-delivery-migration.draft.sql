@@ -43,6 +43,13 @@ create index if not exists customer_texts_unresolved_idx
   on public.customer_texts (company_id, send_state, created_at)
   where send_state in ('pending', 'sending', 'unknown', 'failed');
 
+-- Production currently has unnecessary client write grants on this table.
+-- Preserve the authenticated member-read policy; deny anonymous access and
+-- all client writes to provider status/claim fields at the grant layer.
+revoke all on public.customer_texts from public, anon, authenticated;
+grant select on public.customer_texts to authenticated;
+grant select, insert, update on public.customer_texts to service_role;
+
 -- Still required: atomic worker claim SQL, callback signature verification,
 -- RLS/grants audit, legacy-row reconciliation and integration tests.
 -- Never enable automatic retry of 'unknown' messages.

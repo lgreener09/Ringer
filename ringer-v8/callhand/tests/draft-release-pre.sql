@@ -1,3 +1,6 @@
+-- Recreate the production legacy grants only in the disposable clone.
+grant select on public.customer_texts to anon;
+grant select,insert,update,delete on public.customer_texts to authenticated;
 -- A pre-upgrade legacy reminder marker, without state/SID fields.
 -- This script is only used inside the disposable PostgreSQL cluster.
 insert into public.customer_texts (id,company_id,kind,to_number,body)

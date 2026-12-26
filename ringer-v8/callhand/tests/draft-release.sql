@@ -24,7 +24,10 @@ begin
   then raise exception 'Unsafe or missing draft RPC grants for %',f; end if;
  end loop;
  foreach r in array array['anon'::name,'authenticated'::name] loop
-   if has_column_privilege(r,'public.customer_texts','send_state','UPDATE')
+   if has_table_privilege(r,'public.customer_texts','INSERT,UPDATE,DELETE,TRUNCATE,TRIGGER,REFERENCES')
+      or has_any_column_privilege(r,'public.customer_texts','INSERT,UPDATE,REFERENCES')
+      or (r='anon' and has_table_privilege(r,'public.customer_texts','SELECT'))
+      or has_column_privilege(r,'public.customer_texts','send_state','UPDATE')
       or has_column_privilege(r,'public.customer_texts','provider_sid','UPDATE')
       or has_column_privilege(r,'public.customer_texts','send_state','INSERT')
       or has_column_privilege(r,'public.companies','stripe_sync_revision','UPDATE')
@@ -32,7 +35,12 @@ begin
       or has_table_privilege(r,'public.weekly_report_deliveries','SELECT,INSERT,UPDATE,DELETE')
    then raise exception 'Unexpected client draft data privileges for %',r; end if;
  end loop;
-end $$;
+ if not has_table_privilege('authenticated','public.customer_texts','SELECT')
+   or not has_table_privilege('service_role','public.customer_texts','SELECT')
+   or not has_table_privilege('service_role','public.customer_texts','INSERT')
+   or not has_table_privilege('service_role','public.customer_texts','UPDATE')
+ then raise exception 'Required customer text read/write grants lost'; end if;
+end $;
 
 insert into auth.users(id) values
  ('81000000-0000-4000-8000-000000000011'),('81000000-0000-4000-8000-000000000012');
