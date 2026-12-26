@@ -11,12 +11,13 @@ Never set these values in production. No paid SMS has been authorized.
 - Sandbox independent-session contention test: two competing claim RPCs returned exactly one true and one false; competing sending→delivered/failed transition RPCs returned exactly one true and one false. Test row removed and zero leftovers verified.
 - Callback handler rejects unsigned requests, malformed/duplicate fields; signed unknown-SID callbacks are persisted to inbox; sender consults inbox after SID persistence.
 - Ambiguous submission timeouts never trigger automatic resends.
+- Atomic missed-call reservation RPC applied to sandbox only; tracked wrapper uses it without falling through on failure. Rollback-only SQL assertions confirmed normalization, tenant isolation, 24-hour cutoff, settings, demo guard, and grants. Two independent sessions returned one reserved/one suppressed in both trials; connector serialized execution, so true overlapping contention is not yet proven. Both synthetic rows removed; zero SMS rows remain. No provider sends.
 
 ## Still required before any production rollout
 1. **Completed in sandbox:** competing independent claim and transition requests verified exactly one winner. Repeat after production schema deployment with feature flag off.
 2. Real signed Twilio callback URL verification behind the deployed reverse proxy (canonical URL, signature, host mismatch, body limits, and provider-specific fields). Mock tests alone do not prove this.
 3. Complete inbox lifecycle: retention, rotating queue scan, and read-only stale-callback health counters are implemented and sandbox-tested. Retention remains operator-triggered; operator inspection, external alert delivery, and Vercel runtime verification are still required. A sandbox-only reconciliation endpoint exists but is not runtime-verified or enabled; its Vercel cron schedule was removed pending approval.
-4. Verify RLS/grants, company isolation, opt-outs, and missed-call dedupe race (`job_id IS NULL` currently uses non-atomic lookup/insert).
+4. Verify opt-outs, end-to-end company isolation and overlapping missed-call reservation contention. The tracked path now uses the sandbox-only atomic RPC; legacy path remains non-atomic and unchanged until rollout. Interleaving with other kinds of service text is not coordinated by this missed-call-only advisory lock. Stage the RPC before the tracked app release.
 5. Review and order production migrations; deploy DB first, app second, with flag **off**; verify rollback plan and observability.
 6. Verify Twilio compliance and messaging configuration; require separate explicit authorization before any paid SMS.
 7. Production environment/security review, monitoring, and final approval before merging/deploying PR #17.
