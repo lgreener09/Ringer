@@ -49,3 +49,16 @@ jobs:
         run: sudo apt-get update -qq && sudo apt-get install -y age
       - name: Verify isolated PostgreSQL recovery
         run: bash tests/recovery.sh
+      - name: Resolve draft-only dependency security candidate
+        if: github.event_name == 'pull_request' && github.event.pull_request.draft == true && github.head_ref == 'fix/voice-date-filler-dec25'
+        run: |
+          npm view postcss@8.5.23 version
+          npm pkg set 'overrides.next.postcss=8.5.23'
+          npm install --package-lock-only --ignore-scripts --no-fund
+          npm update axios --package-lock-only --ignore-scripts --no-fund
+          git diff -- package.json package-lock.json
+          npm ci
+          npm audit --omit=dev --json
+          npm audit --json
+          npm run typecheck
+          npm test
