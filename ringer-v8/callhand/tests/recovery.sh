@@ -73,7 +73,8 @@ verify_restored_database() {
     psql -X -d "$database" -v ON_ERROR_STOP=1 -f "tests/$suite.sql"
   done
   psql -X -d "$database" -v ON_ERROR_STOP=1 -c 'begin' -f tests/outbox.sql -c 'rollback'
-  echo "Booking windows, access, call review, metering and outbox passed on $database."
+  psql -X -d "$database" -v ON_ERROR_STOP=1 -f tests/weekly-report.sql
+  echo "Booking windows, access, call review, metering, outbox and draft weekly report passed on $database."
 }
 verify_restored_database restored
 echo 'Synthetic restore, call isolation and emergency outbox checks passed.'
