@@ -94,18 +94,18 @@ begin
  then raise exception 'Duplicate/ineligible missed-call reservation accepted'; end if;
  if not public.claim_customer_sms(a,gen_random_uuid()) then raise exception 'First claim failed'; end if;
  if public.claim_customer_sms(a,gen_random_uuid()) then raise exception 'Duplicate claim allowed'; end if;
- if not public.record_customer_sms_callback(sid,'delivered',null)
-    or not public.record_customer_sms_callback(sid,'accepted',null)
-    or not public.record_customer_sms_callback(unmatched_sid,'accepted',null)
- then raise exception 'Early callback persistence failed'; end if;
+ if not public.record_customer_sms_callback(sid,'delivered',null) then raise exception 'Early delivered callback persistence failed'; end if;
+ if not public.record_customer_sms_callback(sid,'accepted',null) then raise exception 'Early accepted callback persistence failed'; end if;
+ if not public.record_customer_sms_callback(unmatched_sid,'accepted',null) then raise exception 'Unmatched callback persistence failed'; end if;
  if (select provider_status from public.customer_sms_callback_inbox where provider_sid=sid) is distinct from 'delivered'
  then raise exception 'Stale accepted callback overwrote delivery'; end if;
  if (select unmatched from public.reconcile_customer_sms_inbox(50))<>2
  then raise exception 'Early callbacks should remain unmatched before SID persistence'; end if;
  if not public.transition_customer_sms(a,'sending','accepted',sid,null)
  then raise exception 'SID persistence transition failed'; end if;
- if (select processed from public.reconcile_customer_sms_inbox(50))<>1
-    or (select send_state from public.customer_texts where id=a) is distinct from 'delivered'
+ select processed into n from public.reconcile_customer_sms_inbox(50);
+ if n is distinct from 1 then raise exception 'Unexpected processed callback count: %',n; end if;
+ if (select send_state from public.customer_texts where id=a) is distinct from 'delivered'
  then raise exception 'Early callback did not reconcile to delivered'; end if;
  if public.transition_customer_sms(a,'delivered','accepted',sid,null) then
   raise exception 'Terminal delivery regressed';
