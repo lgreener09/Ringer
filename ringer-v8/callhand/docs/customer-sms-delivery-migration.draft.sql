@@ -16,6 +16,8 @@ alter table public.customer_texts
   add column if not exists claim_expires_at timestamptz;
 
 -- Legacy insert-first rows have an indeterminate delivery outcome.
+-- Preserve this default: only the explicitly tracked producer inserts pending.
+-- A legacy record must never become eligible for an automated send.
 update public.customer_texts set send_state = 'unknown'
 where send_state is null;
 
@@ -30,7 +32,7 @@ alter table public.customer_texts
     'failed', 'unknown', 'cancelled'
   ));
 alter table public.customer_texts
-  alter column send_state set default 'pending',
+  alter column send_state set default 'unknown',
   alter column send_state set not null;
 
 create unique index if not exists customer_texts_provider_sid_unique
