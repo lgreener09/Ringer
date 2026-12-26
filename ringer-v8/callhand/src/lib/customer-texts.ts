@@ -102,9 +102,28 @@ export async function sendCustomerText(c: TextCompany, kind: CustomerTextKind, j
   if (!to) return false;
   if ((kind === "confirmation" || kind === "reminder") && !job?.scheduled_start) return false;
 
+  const tracked = process.env.RINGER_TRACKED_CUSTOMER_SMS === "sandbox-only" &&
+    process.env.RINGER_DEPLOYMENT_ENV === "sandbox";
+  // A production deployment with sandbox flags is a configuration error.
+  // Refuse before recording or sending; do not fall through to legacy SMS.
+  if (tracked && process.env.VERCEL_ENV === "production") return false;
   const db = supabaseAdmin();
+  const body = textBody(c, kind, job ?? undefined);
 
-  // Missed-call text-back: at most one per number per 24 hours.
+  // Reserve the tracked missed-call row atomically before invoking the sender.
+  // A null result means throttled/ineligible: never fall back to a legacy send.
+  if (tracked && kind === "missed_call") {
+    const { data: reservedId, error } = await db.rpc("reserve_missed_call_sms", {
+      p_company_id: c.id,
+      p_to: to,
+      p_body: body,
+    });
+    if (error || typeof reservedId !== "string" || !reservedId) return false;
+    const outcome = await sendTrackedCustomerSms(reservedId);
+    return outcome === "accepted" || outcome === "delivered";
+  }
+
+  // Legacy missed-call text-back remains unchanged until the reviewed rollout.
   if (kind === "missed_call") {
     const since = new Date(Date.now() - 24 * 3600_000).toISOString();
     const { count, error: recentLookupError } = await db
@@ -118,16 +137,8 @@ export async function sendCustomerText(c: TextCompany, kind: CustomerTextKind, j
     if (count > 0) return false;
   }
 
-  // Every service message includes opt-out, so prior-send history is unnecessary.
-  const body = textBody(c, kind, job ?? undefined);
-
   // Insert first: the unique index stops duplicates even if two requests race.
   const aboutStart = kind === "confirmation" || kind === "reminder" ? job?.scheduled_start ?? null : null;
-  const tracked = process.env.RINGER_TRACKED_CUSTOMER_SMS === "sandbox-only" &&
-    process.env.RINGER_DEPLOYMENT_ENV === "sandbox";
-  // A production deployment with sandbox flags is a configuration error.
-  // Refuse before recording or sending; do not fall through to legacy SMS.
-  if (tracked && process.env.VERCEL_ENV === "production") return false;
   const insert = db.from("customer_texts").insert({
     company_id: c.id,
     job_id: job?.id ?? null,
