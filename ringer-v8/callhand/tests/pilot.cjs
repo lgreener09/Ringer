@@ -14,7 +14,9 @@ test("only a live shop owner can open billing for the current shop",()=>{
  for(const args of [["owner",false,"A","B"],["dispatcher",false,"A","A"],["owner",true,"A","A"]])
   assert.equal(billingAllowed(...args),false);
  assert.equal(checkoutReady("starter"),false);
- Object.assign(env,{STRIPE_SECRET_KEY:"test",STRIPE_WEBHOOK_SECRET:"test",STRIPE_PRICE_STARTER:"fixture",STRIPE_PRICE_PRO:"fixture"});
+ Object.assign(env,{STRIPE_SECRET_KEY:"test",STRIPE_WEBHOOK_SECRET:"whsec_fixture",STRIPE_PRICE_STARTER:"fixture",STRIPE_PRICE_PRO:"fixture"});
+ assert.equal(checkoutReady("starter"),false); // malformed credential must fail closed
+ env.STRIPE_SECRET_KEY="sk_test_fixture";
  assert.equal(checkoutReady("starter"),true);
  assert.equal(checkoutReady("pro"),false);
  Object.assign(env,{STRIPE_METER_EVENT_NAME:"minutes",STRIPE_PRICE_PRO_OVERAGE:"fixture"});
