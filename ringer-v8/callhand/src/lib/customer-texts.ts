@@ -1,11 +1,12 @@
 import { supabaseAdmin } from "@/lib/supabase/admin";
 import { sendSms, smsConfigured } from "@/lib/notify";
+import { sendTrackedCustomerSms } from "@/lib/tracked-customer-sms";
 import { formatLocal } from "@/lib/scheduling";
 import { getPlan } from "@/lib/plans";
 
 /**
  * Texts to homeowners. These are service messages about a job the customer
- * asked for, not marketing. Every first text to a number says how to opt out;
+ * asked for, not marketing. Every service text says how to opt out;
  * Twilio handles STOP replies automatically for Canadian long codes.
  */
 
@@ -69,10 +70,11 @@ function firstName(n: string | null | undefined) {
 }
 
 /** The message text for each kind. Kept short: one SMS segment where possible. */
-export function textBody(c: TextCompany, kind: CustomerTextKind, job?: TextJob, firstToNumber = false): string {
+export function textBody(c: TextCompany, kind: CustomerTextKind, job?: TextJob): string {
   const hi = `Hi${firstName(job?.customerName)},`;
   const when = job?.scheduled_start ? formatLocal(job.scheduled_start, c.timezone) : "";
-  const optOut = firstToNumber ? " Reply STOP to opt out." : "";
+  // Insert-first deduplication records do not prove delivery. Always include opt-out.
+  const optOut = " Reply STOP to opt out.";
   switch (kind) {
     case "confirmation":
       return `${hi} you're booked with ${c.name} for ${when}${job?.address ? ` at ${job.address}` : ""}. To change it, just call us.${optOut}`;
@@ -100,39 +102,59 @@ export async function sendCustomerText(c: TextCompany, kind: CustomerTextKind, j
   if (!to) return false;
   if ((kind === "confirmation" || kind === "reminder") && !job?.scheduled_start) return false;
 
+  const tracked = process.env.RINGER_TRACKED_CUSTOMER_SMS === "sandbox-only" &&
+    process.env.RINGER_DEPLOYMENT_ENV === "sandbox";
+  // A production deployment with sandbox flags is a configuration error.
+  // Refuse before recording or sending; do not fall through to legacy SMS.
+  if (tracked && process.env.VERCEL_ENV === "production") return false;
   const db = supabaseAdmin();
+  const body = textBody(c, kind, job ?? undefined);
 
-  // Missed-call text-back: at most one per number per 24 hours.
+  // Reserve the tracked missed-call row atomically before invoking the sender.
+  // A null result means throttled/ineligible: never fall back to a legacy send.
+  if (tracked && kind === "missed_call") {
+    const { data: reservedId, error } = await db.rpc("reserve_missed_call_sms", {
+      p_company_id: c.id,
+      p_to: to,
+      p_body: body,
+    });
+    if (error || typeof reservedId !== "string" || !reservedId) return false;
+    const outcome = await sendTrackedCustomerSms(reservedId);
+    return outcome === "accepted" || outcome === "delivered";
+  }
+
+  // Legacy missed-call text-back remains unchanged until the reviewed rollout.
   if (kind === "missed_call") {
     const since = new Date(Date.now() - 24 * 3600_000).toISOString();
-    const { count } = await db
+    const { count, error: recentLookupError } = await db
       .from("customer_texts")
       .select("id", { count: "exact", head: true })
       .eq("company_id", c.id)
       .eq("to_number", to)
       .gte("created_at", since);
-    if ((count ?? 0) > 0) return false;
+    // If the throttle lookup fails, fail closed rather than risk repeat texts.
+    if (recentLookupError || count === null) return false;
+    if (count > 0) return false;
   }
-
-  // Has this number had a text from this shop before? If not, include the opt-out line.
-  const { count: prior } = await db
-    .from("customer_texts")
-    .select("id", { count: "exact", head: true })
-    .eq("company_id", c.id)
-    .eq("to_number", to);
-  const body = textBody(c, kind, job ?? undefined, (prior ?? 0) === 0);
 
   // Insert first: the unique index stops duplicates even if two requests race.
   const aboutStart = kind === "confirmation" || kind === "reminder" ? job?.scheduled_start ?? null : null;
-  const { error } = await db.from("customer_texts").insert({
+  const insert = db.from("customer_texts").insert({
     company_id: c.id,
     job_id: job?.id ?? null,
     to_number: to,
     kind,
     about_start: aboutStart,
     body,
+    ...(tracked ? { send_state: "pending" } : {}),
   });
-  if (error) return false; // already sent
-
+  if (tracked) {
+    const { data, error } = await insert.select("id").single();
+    if (error || !data?.id) return false;
+    const outcome = await sendTrackedCustomerSms(data.id);
+    return outcome === "accepted" || outcome === "delivered";
+  }
+  const { error } = await insert;
+  if (error) return false; // already recorded
   return (await sendSms(to, body)) === "accepted";
 }

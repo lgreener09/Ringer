@@ -4,7 +4,14 @@ import type { PlanId } from "@/lib/plans";
 
 let client: Stripe | null = null;
 export function stripe(): Stripe {
-  if (!client) client = new Stripe(env("STRIPE_SECRET_KEY"));
+  const key = env("STRIPE_SECRET_KEY");
+  const production = process.env.VERCEL_ENV === "production";
+  // Defense in depth for every server-side Stripe call, not just checkout.
+  // Never let a live key accidentally submit metered usage from preview/local.
+  if (!(production ? /^(sk|rk)_live_[A-Za-z0-9]+$/ : /^(sk|rk)_test_[A-Za-z0-9]+$/).test(key)) {
+    throw Error("Stripe credential mode does not match deployment");
+  }
+  if (!client) client = new Stripe(key);
   return client;
 }
 

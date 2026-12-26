@@ -70,19 +70,20 @@ Deploy a second copy of the app (e.g. `demo.getringer.ca`) with `DASHBOARD_PREVI
 
 | Plan | CAD/month | Minutes | Over the limit | Booking + email | Crew job texts |
 |---|---|---|---|---|---|
-| Starter | $49 | 100 | Owner texted at 80/100%; past 150% calls are kept to a 3-minute message-taking flow | No (takes the job, office calls back) | Owner/on-call only, 1 crew |
-| Pro | $149 | 500 | $0.30/min, billed by Stripe | Yes | Up to 3 crew |
-| Crew | $299 | 1,200 | $0.25/min, billed by Stripe | Yes | Unlimited |
+| Starter | $79 | 150 | Owner texted at 80/100%; past 150% calls are kept to a 3-minute message-taking flow | No (takes the job, office calls back) | Owner/on-call only, 1 crew |
+| Pro | $249 | 750 | $0.30/min, billed by Stripe | Yes | Up to 3 crew |
+| Crew | $499 | 1,500 | $0.25/min, billed by Stripe | Yes | Unlimited |
 
 New sign-ups start on Pro with `subscription_status = 'trialing'`. For a hand-run pilot, set `subscription_status = 'pilot'` on the shop in Supabase. Lapsed shops (`canceled`, `unpaid` etc.) get a polite "not taking calls on this line" message and a red banner in the dashboard.
 
 ## Billing setup (Stripe, test mode first)
 
-1. Create three products with monthly CAD prices: Starter $49, Pro $149, Crew $299 → `STRIPE_PRICE_STARTER/PRO/CREW`.
-2. Billing → Meters: create a meter with event name `call_minutes`, aggregation **sum**, value key `value`. Add a metered CAD price on it to Pro ($0.30 per unit) and Crew ($0.25 per unit) → `STRIPE_PRICE_PRO_OVERAGE`, `STRIPE_PRICE_CREW_OVERAGE`.
+1. Configure three CAD monthly base prices in the appropriate Stripe account: Starter $79, Pro $249, Crew $499 → `STRIPE_PRICE_STARTER/PRO/CREW`. Match the allowances above and `src/lib/plans.ts`.
+2. Billing → Meters: configure `STRIPE_METER_EVENT_NAME` to match the actual active meter (the sandbox setup uses `ringer_overage_minutes_v1`), aggregation **sum**, customer key `stripe_customer_id`, value key `value`. Link the Pro ($0.30/min) and Crew ($0.25/min) CAD metered prices → `STRIPE_PRICE_PRO_OVERAGE`, `STRIPE_PRICE_CREW_OVERAGE`.
 3. Webhook endpoint `https://<app>/api/stripe/webhook` with `checkout.session.completed` and `customer.subscription.created/updated/deleted` → `STRIPE_WEBHOOK_SECRET`.
-4. Turn on the customer portal (allow plan switching between the three prices, cancellation, card updates).
-5. Optional: Stripe Tax for HST/GST, then `STRIPE_AUTOMATIC_TAX=true`.
+4. Configure the customer portal for reviewed billing actions. Do not enable self-service plan switching until the base and overage subscription items are verified to remain correctly paired.
+5. Configure applicable tax handling before launch; enable `STRIPE_AUTOMATIC_TAX=true` only after the required settings are verified.
+6. Use separate restricted server credentials (`STRIPE_SECRET_KEY`) for sandbox and production. Never expose the key in frontend variables, source control or chat. Production checkout requires a live key and `RINGER_BILLING_LIVE_READY=verified`; leave that flag unset until the active webhook, signed-event processing, price IDs, usage meter, permissions and isolated billing tests are reviewed. Preview/local only accept test keys. Verify billing in sandbox before any live customer onboarding.
 
 ## Compliance
 

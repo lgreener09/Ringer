@@ -149,3 +149,43 @@ test("Stripe catalog rejects metered prices missing their meter",async()=>{
 test("Stripe catalog rejects incorrect overage amounts",async()=>{
  await assert.rejects(check(fixture({unit_amount:26}),"crew"),/Unexpected plan price/);
 });
+
+
+test("production checkout is locked until explicit readiness and a live credential",()=>{
+ const env={VERCEL_ENV:"production",STRIPE_SECRET_KEY:"rk_live_fixture",STRIPE_PRICE_STARTER:"price_starter",STRIPE_WEBHOOK_SECRET:"whsec_fixture"};
+ const {checkoutReady}=load("billing/access",{process:{env}},"{checkoutReady}");
+ assert.equal(checkoutReady("starter"),false);
+ env.RINGER_BILLING_LIVE_READY="verified";
+ assert.equal(checkoutReady("starter"),true);
+ env.STRIPE_SECRET_KEY="sk_test_fixture";
+ assert.equal(checkoutReady("starter"),false);
+ env.STRIPE_SECRET_KEY="not-a-key";
+ assert.equal(checkoutReady("starter"),false);
+});
+
+test("preview checkout refuses live keys even with operator readiness flag",()=>{
+ const env={VERCEL_ENV:"preview",RINGER_BILLING_LIVE_READY:"verified",STRIPE_SECRET_KEY:"rk_live_fixture",STRIPE_PRICE_STARTER:"price_starter",STRIPE_WEBHOOK_SECRET:"whsec_fixture"};
+ const {checkoutReady}=load("billing/access",{process:{env}},"{checkoutReady}");
+ assert.equal(checkoutReady("starter"),false);
+ env.STRIPE_SECRET_KEY="rk_test_fixture";
+ assert.equal(checkoutReady("starter"),true);
+});
+
+test("Stripe SDK rejects cross-environment credentials before constructing a client",()=>{
+ const scenarios=[
+  ["production","sk_test_fixture",false],
+  ["production","rk_live_fixture",true],
+  ["preview","sk_live_fixture",false],
+  ["preview","rk_test_fixture",true],
+  [undefined,"sk_live_fixture",false],
+  [undefined,"sk_test_fixture",true],
+  ["development","",false]
+ ];
+ for(const [deployment,key,allowed] of scenarios){
+  const constructed=[];
+  class StripeMock{constructor(k){constructed.push(k);}}
+  const stripe=load("billing/stripe",{process:{env:{VERCEL_ENV:deployment}},env:()=>key,Stripe:StripeMock},"stripe");
+  if(allowed){stripe();stripe();assert.deepEqual(constructed,[key]);}
+  else{assert.throws(stripe,/credential mode/);assert.equal(constructed.length,0);}
+ }
+});

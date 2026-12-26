@@ -4,17 +4,21 @@ on:
     paths:
       - 'ringer-v8/callhand/src/**'
       - 'ringer-v8/callhand/supabase/migrations/**'
+      - 'ringer-v8/callhand/docs/*.draft.sql'
       - 'ringer-v8/callhand/tests/**'
       - 'ringer-v8/callhand/ops/**'
       - 'ringer-v8/callhand/package.json'
+      - 'ringer-v8/callhand/package-lock.json'
       - '.github/workflows/booking-tests.yml'
   pull_request:
     paths:
       - 'ringer-v8/callhand/src/**'
       - 'ringer-v8/callhand/supabase/migrations/**'
+      - 'ringer-v8/callhand/docs/*.draft.sql'
       - 'ringer-v8/callhand/tests/**'
       - 'ringer-v8/callhand/ops/**'
       - 'ringer-v8/callhand/package.json'
+      - 'ringer-v8/callhand/package-lock.json'
       - '.github/workflows/booking-tests.yml'
 permissions:
   contents: read
@@ -39,3 +43,13 @@ jobs:
         run: sudo apt-get update -qq && sudo apt-get install -y age
       - name: Verify isolated PostgreSQL recovery
         run: bash tests/recovery.sh
+      # Block moderate or higher dependency advisories; report low severity too.
+      - name: Audit production dependencies
+        run: npm audit --omit=dev --audit-level=moderate --json
+      - name: Audit all dependencies
+        if: always()
+        run: npm audit --audit-level=moderate --json
+      - name: Verify application build without production credentials
+        env:
+          NEXT_TELEMETRY_DISABLED: '1'
+        run: npm run build
