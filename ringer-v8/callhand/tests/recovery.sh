@@ -105,3 +105,26 @@ pg_restore --use-list="$tmp/toc" --exit-on-error --single-transaction --dbname=a
 test "$(psql -XAt -d appcheck -v ON_ERROR_STOP=1 -c "select count(*) from public.calls c join public.jobs j on c.job_id=j.id and j.company_id=c.company_id where c.vapi_call_id='fixture'")" = 1
 verify_restored_database appcheck
 echo 'Encrypted application archive restored and truncated file rejected.'
+
+# Rehearse the exact draft release sequence on a clone of the restored archive.
+# The delivery migration opens/commits its own transaction; the clone is disposable.
+createdb --template=appcheck draftcheck
+psql -X -d draftcheck -v ON_ERROR_STOP=1 -f tests/draft-release-pre.sql
+for migration in \
+  docs/customer-sms-delivery-migration.draft.sql \
+  docs/customer-sms-claim.draft.sql \
+  docs/customer-sms-transition.draft.sql \
+  docs/customer-sms-callback-inbox.draft.sql \
+  docs/customer-sms-inbox-reconcile.draft.sql \
+  docs/customer-sms-inbox-monitor.draft.sql \
+  docs/customer-sms-inbox-retention.draft.sql \
+  docs/customer-sms-missed-call-reservation.draft.sql \
+  docs/stripe-webhook-revision.draft.sql \
+  docs/weekly-report-reservation.draft.sql; do
+  psql -X -d draftcheck -v ON_ERROR_STOP=1 -f "$migration" >/dev/null
+done
+psql -X -d draftcheck -v ON_ERROR_STOP=1 -f tests/table-access.sql
+psql -X -d draftcheck -v ON_ERROR_STOP=1 -f tests/account-access.sql
+psql -X -d draftcheck -v ON_ERROR_STOP=1 -f tests/draft-release.sql
+psql -X -d draftcheck -v ON_ERROR_STOP=1 -v weekly_schema_installed=1 -f tests/weekly-report.sql
+echo 'Complete ordered draft migration rehearsal passed on the disposable restored archive.'

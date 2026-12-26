@@ -29,6 +29,7 @@ begin
      where c.id=p_company_id and c.is_demo is false
        and c.missed_call_textback is distinct from false
        and c.plan in ('starter','pro','crew')
+       and c.subscription_status in ('pilot','trialing','active','past_due')
   ) then return null; end if;
 
   -- Retain the existing conservative policy: any recorded service text within

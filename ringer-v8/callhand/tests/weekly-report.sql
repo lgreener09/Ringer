@@ -1,6 +1,10 @@
 -- The draft schema and all fixtures are transactionally rolled back. No SMS.
 begin;
+\if :{?weekly_schema_installed}
+-- The release rehearsal already applied the exact schema.
+\else
 \i docs/weekly-report-reservation.draft.sql
+\endif
 do $$
 begin
   if not (select relrowsecurity from pg_class where oid='public.weekly_report_deliveries'::regclass) then

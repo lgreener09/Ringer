@@ -1,5 +1,5 @@
 -- DRAFT ONLY: customer SMS delivery tracking schema.
--- Not applied to production or sandbox. Review existing migrations and deploy
+-- Verified in sandbox; not applied to production. Review existing migrations and deploy
 -- only with the worker and signed Twilio callback in the same release.
 -- Dec 25 inspection: sandbox has send_state (pending/accepted/failed/unknown)
 -- and provider_sid; production lacks both. Preserve existing sandbox data.

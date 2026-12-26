@@ -4,6 +4,7 @@ on:
     paths:
       - 'ringer-v8/callhand/src/**'
       - 'ringer-v8/callhand/supabase/migrations/**'
+      - 'ringer-v8/callhand/docs/*.draft.sql'
       - 'ringer-v8/callhand/tests/**'
       - 'ringer-v8/callhand/ops/**'
       - 'ringer-v8/callhand/package.json'
@@ -13,6 +14,7 @@ on:
     paths:
       - 'ringer-v8/callhand/src/**'
       - 'ringer-v8/callhand/supabase/migrations/**'
+      - 'ringer-v8/callhand/docs/*.draft.sql'
       - 'ringer-v8/callhand/tests/**'
       - 'ringer-v8/callhand/ops/**'
       - 'ringer-v8/callhand/package.json'
