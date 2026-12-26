@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { supabaseAdmin } from "@/lib/supabase/admin";
-import { cronAuthorized } from "@/lib/cron";
+import { cronAuthorized, cronProductionMessagingAllowed } from "@/lib/cron";
 import { isAfterHours } from "@/lib/hours";
 import { isServiceActive } from "@/lib/plans";
 import { smsConfigured, trackedSms } from "@/lib/notify";
@@ -18,7 +18,7 @@ function complete<T>(result: { data: T[] | null; count: number | null; error: un
 export async function GET(req: Request) {
   if (!cronAuthorized(req)) return NextResponse.json({ error: "unauthorized" }, { status: 401 });
   // Preview/local cron secrets must never trigger real owner texts.
-  if (process.env.VERCEL_ENV !== "production" || process.env.RINGER_DEPLOYMENT_ENV === "sandbox") return NextResponse.json({ skipped: "non_production" });
+  if (!cronProductionMessagingAllowed()) return NextResponse.json({ skipped: "non_production" });
   if (!smsConfigured()) return NextResponse.json({ error: "SMS unavailable" }, { status: 503 });
 
   const totals = { accepted: 0, unconfirmed: 0, suppressed: 0, failed: 0 };

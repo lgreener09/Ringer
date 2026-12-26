@@ -79,7 +79,7 @@ function harness(options = {}) {
   const {GET}=load("src/app/api/cron/weekly-report/route.ts",{
     "next/server":{NextResponse:{json:(body,{status=200}={})=>({body,status})}},
     "@/lib/supabase/admin":{supabaseAdmin:()=>db},
-    "@/lib/cron":{cronAuthorized:()=>options.authorized!==false},
+    "@/lib/cron":{cronAuthorized:()=>options.authorized!==false,cronProductionMessagingAllowed:()=> (options.environment??"production")==="production" && options.deployment!=="sandbox"},
     "@/lib/hours":{isAfterHours:()=>true},
     "@/lib/plans":{isServiceActive:s=>["active","pilot","trialing","past_due"].includes(s)},
     "@/lib/notify":{smsConfigured:()=>options.configured!==false,
