@@ -10,7 +10,8 @@ import { mapTwilioSmsStatus, isStaleSmsCallback } from "@/lib/twilio-sms-status"
  */
 export async function POST(req: Request) {
   if (process.env.RINGER_TRACKED_CUSTOMER_SMS !== "sandbox-only" ||
-      process.env.RINGER_DEPLOYMENT_ENV !== "sandbox") {
+      process.env.RINGER_DEPLOYMENT_ENV !== "sandbox" ||
+      process.env.VERCEL_ENV === "production") {
     return NextResponse.json({ error: "disabled" }, { status: 503 });
   }
   const authToken = process.env.TWILIO_AUTH_TOKEN;
@@ -20,15 +21,38 @@ export async function POST(req: Request) {
     return NextResponse.json({ error: "not configured" }, { status: 503 });
   }
   const contentType = req.headers.get("content-type") ?? "";
-  if (!contentType.toLowerCase().startsWith("application/x-www-form-urlencoded")) {
+  if (contentType.split(";")[0].trim().toLowerCase() !== "application/x-www-form-urlencoded") {
     return NextResponse.json({ error: "invalid content type" }, { status: 415 });
   }
   const declaredLength = Number(req.headers.get("content-length") ?? 0);
   if (declaredLength > 8192) return NextResponse.json({ error: "payload too large" }, { status: 413 });
-  const raw = await req.text();
-  if (raw.length > 8192) return NextResponse.json({ error: "payload too large" }, { status: 413 });
+  // Enforce the byte limit as chunks arrive, including chunked requests.
+  // Checking string length after req.text() would already allocate the whole body.
+  const reader = req.body?.getReader();
+  const decoder = new TextDecoder();
+  let bytes = 0;
+  let raw = "";
+  try {
+    if (reader) {
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        bytes += value.byteLength;
+        if (bytes > 8192) {
+          await reader.cancel().catch(() => {});
+          return NextResponse.json({ error: "payload too large" }, { status: 413 });
+        }
+        raw += decoder.decode(value, { stream: true });
+      }
+      raw += decoder.decode();
+    }
+  } catch {
+    return NextResponse.json({ error: "invalid body" }, { status: 400 });
+  } finally {
+    reader?.releaseLock();
+  }
   const params = new URLSearchParams(raw);
-  const fields: Record<string, string> = {};
+  const fields: Record<string, string> = Object.create(null);
   for (const [key, value] of params) {
     if (Object.prototype.hasOwnProperty.call(fields, key)) {
       return NextResponse.json({ error: "duplicate field" }, { status: 400 });
