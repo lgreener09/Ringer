@@ -125,6 +125,9 @@ export async function sendCustomerText(c: TextCompany, kind: CustomerTextKind, j
   const aboutStart = kind === "confirmation" || kind === "reminder" ? job?.scheduled_start ?? null : null;
   const tracked = process.env.RINGER_TRACKED_CUSTOMER_SMS === "sandbox-only" &&
     process.env.RINGER_DEPLOYMENT_ENV === "sandbox";
+  // A production deployment with sandbox flags is a configuration error.
+  // Refuse before recording or sending; do not fall through to legacy SMS.
+  if (tracked && process.env.VERCEL_ENV === "production") return false;
   const insert = db.from("customer_texts").insert({
     company_id: c.id,
     job_id: job?.id ?? null,
@@ -137,7 +140,8 @@ export async function sendCustomerText(c: TextCompany, kind: CustomerTextKind, j
   if (tracked) {
     const { data, error } = await insert.select("id").single();
     if (error || !data?.id) return false;
-    return (await sendTrackedCustomerSms(data.id)) === "accepted";
+    const outcome = await sendTrackedCustomerSms(data.id);
+    return outcome === "accepted" || outcome === "delivered";
   }
   const { error } = await insert;
   if (error) return false; // already recorded
