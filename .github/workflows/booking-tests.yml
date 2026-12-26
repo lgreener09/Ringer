@@ -35,30 +35,19 @@ jobs:
         with:
           node-version: '24'
       - run: npm ci
-      # Report both dependency scopes while existing findings are reviewed.
-      # Informational for now; do not suppress the audit output or skip regression tests.
-      - name: Audit production dependencies
-        continue-on-error: true
-        run: npm audit --omit=dev --json
-      - name: Audit all dependencies
-        continue-on-error: true
-        run: npm audit --json
       - run: npm run typecheck
       - run: npm test
       - name: Install age for synthetic backup verification
         run: sudo apt-get update -qq && sudo apt-get install -y age
       - name: Verify isolated PostgreSQL recovery
         run: bash tests/recovery.sh
-      - name: Resolve draft-only dependency security candidate
-        if: github.event_name == 'pull_request' && github.event.pull_request.draft == true && github.head_ref == 'fix/voice-date-filler-dec25'
-        run: |
-          npm view postcss@8.5.23 version
-          npm pkg set 'overrides.next.postcss=8.5.23'
-          npm install --package-lock-only --ignore-scripts --no-fund
-          npm update axios --package-lock-only --ignore-scripts --no-fund
-          git diff -- package.json package-lock.json
-          npm ci
-          npm audit --omit=dev --json
-          npm audit --json
-          npm run typecheck
-          npm test
+      # Block moderate or higher dependency advisories; report low severity too.
+      - name: Audit production dependencies
+        run: npm audit --omit=dev --audit-level=moderate --json
+      - name: Audit all dependencies
+        if: always()
+        run: npm audit --audit-level=moderate --json
+      - name: Verify application build without production credentials
+        env:
+          NEXT_TELEMETRY_DISABLED: '1'
+        run: npm run build
