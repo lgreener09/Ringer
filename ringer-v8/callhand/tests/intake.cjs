@@ -90,19 +90,20 @@ test("manual demo intake never contacts notification providers",async()=>{
 test("daily reminders use shop dates over Toronto spring DST and exclude demos", async()=>{
   const sent=[];
   const jobs=["2027-03-14T04:59Z","2027-03-14T05:00Z","2027-03-15T03:59Z","2027-03-15T04:00Z"]
-    .map((scheduled_start,id)=>({scheduled_start,id,company_id:"a",customer:{company_id:"a"}}));
+    .map((scheduled_start,id)=>({scheduled_start,id,company_id:"a",customer:{company_id:"a",phone:"+14165550123"}}));
   jobs.push({...jobs[1],id:4,company_id:"demo"});
   const shops=["a","demo"].map(id=>({id,is_demo:id==="demo",timezone:"America/Toronto"}));
   const db={from(){return this},select(){return this},eq(){return this},gte(){return this},lt(){return this},
-    limit:()=>({data:jobs}),in:()=>({data:shops})};
+    limit:()=>({data:jobs,count:jobs.length}),in:()=>({data:shops,count:shops.length})};
   const {GET}=load("app/api/cron/reminders/route",{
     ...load("lib/voice/calendar",{},"shopCalendar"),
     Date:class extends Date{constructor(...args){super(...(args.length?args:["2027-03-13T17:15Z"]))}},
-    cronAuthorized:req=>req.allowed, supabaseAdmin:()=>db, isServiceActive:()=>true,
-    sendCustomerText:async(c,k,j)=>sent.push(j.id), NextResponse:{json:(body,opts)=>({...body,...opts})}
+    cronAuthorized:req=>req.allowed, cronProductionMessagingAllowed:()=>true, smsConfigured:()=>true,
+    supabaseAdmin:()=>db, isServiceActive:()=>true, getPlan:()=>({features:{customerTexts:true}}),
+    sendCustomerText:async(c,k,j)=>{sent.push(j.id);return true}, NextResponse:{json:(body,opts)=>({...body,...opts})}
   },"GET");
   assert.equal((await GET({})).status,401);
-  assert.equal((await GET({allowed:true})).sent,2);
+  assert.equal((await GET({allowed:true})).accepted,2);
   assert.deepEqual(sent,[1,2]);
 });
 test("manual appointments reject partial, past, invalid and skipped local times",()=>{
@@ -149,17 +150,18 @@ test("voice rejects a calendar date that rolls over into March",async()=>{
 
 test("reminders skip unrelated shops and continue after a provider exception",async()=>{
   const attempts=[];
-  const jobs=["b","a","a"].map((company_id,id)=>({id,company_id:"a",customer:{company_id},scheduled_start:"2027-03-14T15:00Z"}));
+  const jobs=["b","a","a"].map((company_id,id)=>({id,company_id:"a",customer:{company_id,phone:"+14165550123"},scheduled_start:"2027-03-14T15:00Z"}));
   const db={from(){return this},select(){return this},eq(){return this},gte(){return this},lt(){return this},
-    limit:()=>({data:jobs}),in:()=>({data:[{id:"a",timezone:"America/Toronto"}]})};
+    limit:()=>({data:jobs,count:jobs.length}),in:()=>({data:[{id:"a",timezone:"America/Toronto"}],count:1})};
   const {GET}=load("app/api/cron/reminders/route",{
     ...load("lib/voice/calendar",{},"shopCalendar"),
     Date:class extends Date{constructor(...args){super(...(args.length?args:["2027-03-13T17:15Z"]))}},
-    cronAuthorized:()=>true, supabaseAdmin:()=>db, isServiceActive:()=>true,
+    cronAuthorized:()=>true, cronProductionMessagingAllowed:()=>true, smsConfigured:()=>true,
+    supabaseAdmin:()=>db, isServiceActive:()=>true, getPlan:()=>({features:{customerTexts:true}}),
     sendCustomerText:async(c,k,j)=>{attempts.push(j.id);if(j.id===1)throw Error("offline");return true},
     NextResponse:{json:(body,opts)=>({...body,...opts})}
   },"GET");
-  assert.deepEqual(await GET({}),{status:503,sent:1,failed:2});
+  assert.deepEqual(await GET({}),{status:503,accepted:1,notConfirmed:0,failed:2,skipped:0});
   assert.deepEqual(attempts,[1,2]);
 });
 
