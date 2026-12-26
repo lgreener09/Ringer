@@ -40,7 +40,7 @@ begin
    or not has_table_privilege('service_role','public.customer_texts','INSERT')
    or not has_table_privilege('service_role','public.customer_texts','UPDATE')
  then raise exception 'Required customer text read/write grants lost'; end if;
-end $;
+end $$;
 
 insert into auth.users(id) values
  ('81000000-0000-4000-8000-000000000011'),('81000000-0000-4000-8000-000000000012');
